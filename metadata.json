@@ -1,0 +1,6 @@
+{
+  "name": "MotoGP Live Gift Race",
+  "description": "Simulasi balapan MotoGP 3D real-time yang digerakkan oleh gift penonton TikTok Live dengan 22 pembalap, 4 lap auto-reset, 3 mode kamera, dan sorotan overtake otomatis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

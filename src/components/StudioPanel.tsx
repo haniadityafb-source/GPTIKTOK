@@ -78,6 +78,8 @@ interface StudioPanelProps {
   onToggleReplayPause: () => void;
   onScrubReplay: (norm01: number) => void;
   onAssignRiderTeam: (slotIndex: number, liveryId: string) => void;
+  preferredLiveryId: string;
+  onChangePreferredLivery: (liveryId: string) => void;
   bikeInspection: BikeInspectionState;
   onToggleBikeInspection: () => void;
   onChangeInspectionLivery: (liveryId: string) => void;
@@ -129,6 +131,8 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
   onToggleReplayPause,
   onScrubReplay,
   onAssignRiderTeam,
+  preferredLiveryId,
+  onChangePreferredLivery,
   bikeInspection,
   onToggleBikeInspection,
   onChangeInspectionLivery,
@@ -366,6 +370,25 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
               );
             })}
           </div>
+
+          {/* Pre-race & Live P1 2026 Team / Bike Selector */}
+          <label className="block bg-slate-900/75 border border-white/10 rounded-lg p-2.5 space-y-1">
+            <span className="text-[10.5px] font-display font-bold text-slate-200 uppercase tracking-wider block">
+              Tim / Motor Utama 2026 (Grid P1)
+            </span>
+            <select
+              aria-label="Pilih Tim dan Motor Utama Grid P1 2026"
+              value={preferredLiveryId}
+              onChange={(e) => onChangePreferredLivery(e.target.value)}
+              className="w-full bg-slate-950 border border-white/15 rounded px-2 py-1.5 text-[11px] text-white cursor-pointer"
+            >
+              {MOTOGP_TEAMS.map((t) => (
+                <option key={t.liveryId} value={t.liveryId}>
+                  #{t.bikeNumber} · {t.teamName} ({t.motorcycleModel})
+                </option>
+              ))}
+            </select>
+          </label>
 
           {/* Camera Mode 1..8 (Unified Object-Tracking Cameras) */}
           <div className="grid grid-cols-4 gap-1.5">

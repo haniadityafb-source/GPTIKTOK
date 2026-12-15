@@ -99,13 +99,17 @@ export interface SharedBikeGeometries {
   exhaustCanGeo: THREE.CylinderGeometry;
   exhaustLowerCanGeo: THREE.CylinderGeometry;
   exhaustBoreGeo: THREE.CylinderGeometry;
+  exhaustShieldGeo: THREE.BufferGeometry;
+  exhaustCollarGeo: THREE.CylinderGeometry;
   standTubeGeo: THREE.CylinderGeometry;
   standCrossGeo: THREE.CylinderGeometry;
   standWheelGeo: THREE.CylinderGeometry;
   riderPelvisGeo: THREE.BufferGeometry;
   riderTorsoGeo: THREE.BufferGeometry;
   riderHumpGeo: THREE.BufferGeometry;
-  riderShoulderGeo: THREE.SphereGeometry;
+  riderShoulderGeo: THREE.BufferGeometry;
+  elbowJointGeo: THREE.SphereGeometry;
+  kneeJointGeo: THREE.SphereGeometry;
   riderHelmetGeo: THREE.BufferGeometry;
   riderChinGeo: THREE.ExtrudeGeometry;
   riderSpoilerGeo: THREE.ExtrudeGeometry;
@@ -113,10 +117,10 @@ export interface SharedBikeGeometries {
   riderUpperArmGeo: THREE.BufferGeometry;
   riderForearmGeo: THREE.BufferGeometry;
   elbowSliderGeo: THREE.ExtrudeGeometry;
-  riderGloveGeo: THREE.ExtrudeGeometry;
+  riderGloveGeo: THREE.BufferGeometry;
   riderThighGeo: THREE.BufferGeometry;
   riderShinGeo: THREE.BufferGeometry;
-  riderBootGeo: THREE.ExtrudeGeometry;
+  riderBootGeo: THREE.BufferGeometry;
   kneeSliderGeo: THREE.ExtrudeGeometry;
   shadowPlaneGeo: THREE.PlaneGeometry;
   dispose: () => void;
@@ -166,6 +170,8 @@ export interface BikeInstanceRig {
   exhaustCan: THREE.Mesh;
   exhaustLowerCan: THREE.Mesh;
   exhaustBore: THREE.Mesh;
+  exhaustShield: THREE.Mesh;
+  exhaustCollar: THREE.Mesh;
   fairingMat: THREE.MeshPhysicalMaterial;
   accentMat: THREE.MeshStandardMaterial;
   stripeMat: THREE.MeshStandardMaterial;
@@ -709,7 +715,7 @@ function createSlickTireGeometry(
   return geo;
 }
 
-// Tapered anatomical limb lathe (oriented along -Y from 0 down to -length)
+// Tapered anatomical limb lathe with realistic muscle bellies & joint taper (oriented along -Y from 0 down to -length)
 function createTaperedLimbGeometry(
   rTop: number,
   rMid: number,
@@ -717,17 +723,81 @@ function createTaperedLimbGeometry(
   length: number
 ): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.001, 0.015),
-    new THREE.Vector2(rTop, 0),
-    new THREE.Vector2(rMid, -length * 0.42),
-    new THREE.Vector2(rBot, -length * 0.92),
+    new THREE.Vector2(0.001, 0.016),
+    new THREE.Vector2(rTop * 0.94, 0.004),
+    new THREE.Vector2(rTop, -length * 0.08),
+    new THREE.Vector2(rMid * 1.06, -length * 0.28),
+    new THREE.Vector2(rMid * 1.04, -length * 0.46),
+    new THREE.Vector2(THREE.MathUtils.lerp(rMid, rBot, 0.45), -length * 0.68),
+    new THREE.Vector2(rBot * 1.02, -length * 0.86),
+    new THREE.Vector2(rBot * 0.90, -length * 0.95),
     new THREE.Vector2(rBot * 0.78, -length),
-    new THREE.Vector2(0.001, -length - 0.01),
+    new THREE.Vector2(0.001, -length - 0.010),
   ];
-  const geo = new THREE.LatheGeometry(pts, 16);
+  const geo = new THREE.LatheGeometry(pts, 20);
   geo.setAttribute('uv2', geo.attributes.uv.clone());
   geo.computeVertexNormals();
   return geo;
+}
+
+// Sculpted multi-station carbon side downwash aero duct (tucked cleanly along lower-mid fairing)
+function createSidepodAeroDuctGeometry(m: ManufacturerId): THREE.BufferGeometry {
+  const widthScale = m === 'Aprilia' ? 1.05 : m === 'Ducati' ? 0.96 : m === 'KTM' ? 0.92 : 0.84;
+  const heightScale = m === 'Aprilia' ? 0.92 : m === 'Ducati' ? 0.86 : 0.80;
+  const stations: LoftStation[] = [
+    { z: -0.25, yCenter: 0.002, halfWidth: 0.008 * widthScale, halfHeight: 0.018 * heightScale, topPinch: 0.56, botPinch: 0.80 },
+    { z: -0.14, yCenter: 0.006, halfWidth: 0.020 * widthScale, halfHeight: 0.034 * heightScale, topPinch: 0.60, botPinch: 0.76 },
+    { z: -0.02, yCenter: 0.009, halfWidth: 0.026 * widthScale, halfHeight: 0.042 * heightScale, topPinch: 0.62, botPinch: 0.74 },
+    { z: 0.11, yCenter: 0.010, halfWidth: 0.024 * widthScale, halfHeight: 0.040 * heightScale, topPinch: 0.62, botPinch: 0.76 },
+    { z: 0.21, yCenter: 0.011, halfWidth: 0.018 * widthScale, halfHeight: 0.032 * heightScale, topPinch: 0.66, botPinch: 0.82 },
+    { z: 0.26, yCenter: 0.010, halfWidth: 0.009 * widthScale, halfHeight: 0.019 * heightScale, topPinch: 0.72, botPinch: 0.86 },
+  ];
+  return createLoftedBodyGeometry(stations, 18);
+}
+
+// Sculpted 3D curved racing glove with knuckle armor & bar-grip finger curl
+function createRiderGloveGeometry(): THREE.BufferGeometry {
+  const stations: LoftStation[] = [
+    { z: -0.050, yCenter: 0.004, halfWidth: 0.030, halfHeight: 0.024, topPinch: 0.86, botPinch: 0.88 },
+    { z: -0.022, yCenter: 0.006, halfWidth: 0.034, halfHeight: 0.026, topPinch: 0.84, botPinch: 0.88 },
+    { z: 0.008, yCenter: 0.010, halfWidth: 0.037, halfHeight: 0.027, topPinch: 0.76, botPinch: 0.90 }, // armored knuckle ridge
+    { z: 0.034, yCenter: 0.002, halfWidth: 0.034, halfHeight: 0.021, topPinch: 0.82, botPinch: 0.92 },
+    { z: 0.058, yCenter: -0.012, halfWidth: 0.029, halfHeight: 0.016, topPinch: 0.86, botPinch: 0.92 }, // curved fingers gripping bar
+    { z: 0.072, yCenter: -0.022, halfWidth: 0.021, halfHeight: 0.011, topPinch: 0.88, botPinch: 0.90 },
+  ];
+  return createLoftedBodyGeometry(stations, 18);
+}
+
+// Sculpted 3D anatomical MotoGP racing boot (sole/heel/instep/toe-slider + ankle shin cuff)
+function createRiderBootGeometry(): THREE.BufferGeometry {
+  const foot = createLoftedBodyGeometry(
+    [
+      { z: -0.056, yCenter: 0.024, halfWidth: 0.035, halfHeight: 0.028, topPinch: 0.82, botPinch: 0.94 }, // heel cup
+      { z: -0.022, yCenter: 0.026, halfWidth: 0.038, halfHeight: 0.031, topPinch: 0.80, botPinch: 0.96 }, // ankle base
+      { z: 0.018, yCenter: 0.022, halfWidth: 0.039, halfHeight: 0.027, topPinch: 0.76, botPinch: 0.96 }, // instep arch
+      { z: 0.062, yCenter: 0.017, halfWidth: 0.036, halfHeight: 0.021, topPinch: 0.78, botPinch: 0.96 }, // forefoot
+      { z: 0.096, yCenter: 0.014, halfWidth: 0.031, halfHeight: 0.016, topPinch: 0.82, botPinch: 0.95 }, // toe box
+      { z: 0.114, yCenter: 0.012, halfWidth: 0.020, halfHeight: 0.011, topPinch: 0.88, botPinch: 0.94 }, // toe tip
+    ],
+    18
+  ).toNonIndexed();
+  if (!foot.attributes.uv2 && foot.attributes.uv) {
+    foot.setAttribute('uv2', foot.attributes.uv.clone());
+  }
+
+  const cuff = new THREE.CylinderGeometry(0.036, 0.039, 0.088, 18).toNonIndexed();
+  cuff.rotateX(-0.18);
+  cuff.translate(0, 0.056, -0.024);
+  if (!cuff.attributes.uv2 && cuff.attributes.uv) {
+    cuff.setAttribute('uv2', cuff.attributes.uv.clone());
+  }
+
+  const merged = BufferGeometryUtils.mergeGeometries([foot, cuff], false)!;
+  foot.dispose();
+  cuff.dispose();
+  merged.center();
+  merged.computeVertexNormals();
+  return merged;
 }
 
 function makeWingletPair(
@@ -782,7 +852,6 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
   let wingTopPts: Array<[number, number]>;
   let wingLowPts: Array<[number, number]>;
   let endplateShape: THREE.Shape;
-  let sidepodShape: THREE.Shape;
   let chassisFrameGeo: THREE.BufferGeometry;
   let swingShape: THREE.Shape;
   let swCoverShape: THREE.Shape;
@@ -792,51 +861,49 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
   let exhaustPlacement: ExhaustPlacement;
 
   if (m === 'Aprilia') {
-    // Aprilia RS-GP26: wide blunt nose apron, twin-nostril intake, sweeping gull-wings, deep sidepods, tall rear blade fins
+    // Aprilia RS-GP26: sharp-raked wide nose apron, twin-nostril intake, sweeping gull-wings, full-height lower fairing
     fairingStations = [
-      { z: 0.00, yCenter: 0.60, halfWidth: 0.146, halfHeight: 0.225, topPinch: 0.74, botPinch: 0.80 },
-      { z: 0.24, yCenter: 0.62, halfWidth: 0.204, halfHeight: 0.236, topPinch: 0.75, botPinch: 0.76 },
-      { z: 0.46, yCenter: 0.65, halfWidth: 0.224, halfHeight: 0.232, topPinch: 0.78, botPinch: 0.74 },
-      { z: 0.70, yCenter: 0.67, halfWidth: 0.194, halfHeight: 0.205, topPinch: 0.76, botPinch: 0.72 },
-      { z: 0.88, yCenter: 0.69, halfWidth: 0.142, halfHeight: 0.148, topPinch: 0.80, botPinch: 0.78 },
-      { z: 1.01, yCenter: 0.70, halfWidth: 0.088, halfHeight: 0.072, topPinch: 0.90, botPinch: 0.92 },
+      { z: 0.00, yCenter: 0.56, halfWidth: 0.146, halfHeight: 0.262, topPinch: 0.72, botPinch: 0.78 },
+      { z: 0.12, yCenter: 0.57, halfWidth: 0.178, halfHeight: 0.268, topPinch: 0.72, botPinch: 0.76 },
+      { z: 0.24, yCenter: 0.58, halfWidth: 0.204, halfHeight: 0.270, topPinch: 0.74, botPinch: 0.74 },
+      { z: 0.36, yCenter: 0.59, halfWidth: 0.218, halfHeight: 0.258, topPinch: 0.75, botPinch: 0.72 },
+      { z: 0.48, yCenter: 0.608, halfWidth: 0.224, halfHeight: 0.224, topPinch: 0.76, botPinch: 0.71 },
+      { z: 0.60, yCenter: 0.624, halfWidth: 0.210, halfHeight: 0.194, topPinch: 0.74, botPinch: 0.72 },
+      { z: 0.70, yCenter: 0.634, halfWidth: 0.188, halfHeight: 0.168, topPinch: 0.70, botPinch: 0.75 },
+      { z: 0.78, yCenter: 0.634, halfWidth: 0.166, halfHeight: 0.178, topPinch: 0.67, botPinch: 0.80 },
+      { z: 0.84, yCenter: 0.636, halfWidth: 0.144, halfHeight: 0.142, topPinch: 0.64, botPinch: 0.86 },
+      { z: 0.90, yCenter: 0.630, halfWidth: 0.118, halfHeight: 0.106, topPinch: 0.62, botPinch: 0.92 },
+      { z: 0.95, yCenter: 0.622, halfWidth: 0.088, halfHeight: 0.072, topPinch: 0.65, botPinch: 0.96 },
     ];
     // Wide twin-nostril mustache snout with bridge
     intakeShape = new THREE.Shape();
-    intakeShape.moveTo(-0.082, -0.026);
-    intakeShape.lineTo(-0.012, -0.020);
-    intakeShape.lineTo(0.0, 0.006);
-    intakeShape.lineTo(0.012, -0.020);
-    intakeShape.lineTo(0.082, -0.026);
-    intakeShape.lineTo(0.068, 0.030);
-    intakeShape.lineTo(-0.068, 0.030);
+    intakeShape.moveTo(-0.078, -0.022);
+    intakeShape.lineTo(-0.012, -0.016);
+    intakeShape.lineTo(0.0, 0.008);
+    intakeShape.lineTo(0.012, -0.016);
+    intakeShape.lineTo(0.078, -0.022);
+    intakeShape.lineTo(0.064, 0.026);
+    intakeShape.lineTo(-0.064, 0.026);
     intakeShape.closePath();
 
     wingTopPts = [
-      [0, 0.02],
-      [0.345, -0.035],
-      [0.375, -0.155],
-      [0.02, -0.105],
+      [0, 0.015],
+      [0.295, -0.028],
+      [0.320, -0.115],
+      [0.02, -0.082],
     ];
     wingLowPts = [
       [0, 0],
-      [0.24, -0.03],
-      [0.25, -0.095],
-      [0.02, -0.065],
+      [0.215, -0.022],
+      [0.228, -0.082],
+      [0.02, -0.056],
     ];
     endplateShape = new THREE.Shape();
-    endplateShape.moveTo(-0.06, -0.09);
-    endplateShape.lineTo(0.07, -0.03);
-    endplateShape.lineTo(0.05, 0.038);
-    endplateShape.lineTo(-0.05, 0.018);
+    endplateShape.moveTo(-0.038, -0.044);
+    endplateShape.lineTo(0.042, -0.018);
+    endplateShape.lineTo(0.032, 0.028);
+    endplateShape.lineTo(-0.032, 0.014);
     endplateShape.closePath();
-
-    sidepodShape = new THREE.Shape();
-    sidepodShape.moveTo(-0.30, -0.035);
-    sidepodShape.lineTo(0.26, -0.028);
-    sidepodShape.lineTo(0.30, 0.065);
-    sidepodShape.lineTo(-0.22, 0.078);
-    sidepodShape.closePath();
 
     const fShape = new THREE.Shape();
     fShape.moveTo(-0.37, -0.05);
@@ -872,7 +939,9 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
 
     tailStations = [
       { z: -0.98, yCenter: 0.905, halfWidth: 0.068, halfHeight: 0.042, topPinch: 0.82, botPinch: 0.72 },
+      { z: -0.86, yCenter: 0.882, halfWidth: 0.090, halfHeight: 0.055, topPinch: 0.83, botPinch: 0.73 },
       { z: -0.74, yCenter: 0.86, halfWidth: 0.108, halfHeight: 0.066, topPinch: 0.84, botPinch: 0.74 },
+      { z: -0.60, yCenter: 0.834, halfWidth: 0.123, halfHeight: 0.076, topPinch: 0.84, botPinch: 0.75 },
       { z: -0.48, yCenter: 0.81, halfWidth: 0.130, halfHeight: 0.082, topPinch: 0.84, botPinch: 0.76 },
       { z: -0.26, yCenter: 0.77, halfWidth: 0.120, halfHeight: 0.072, topPinch: 0.86, botPinch: 0.80 },
     ];
@@ -885,9 +954,11 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
     finShape.closePath();
 
     windscreenStations = [
-      { z: 0.44, yCenter: 0.91, halfWidth: 0.132, halfHeight: 0.072, topPinch: 0.64, botPinch: 1.0 },
-      { z: 0.64, yCenter: 0.90, halfWidth: 0.116, halfHeight: 0.082, topPinch: 0.60, botPinch: 1.0 },
-      { z: 0.82, yCenter: 0.83, halfWidth: 0.090, halfHeight: 0.056, topPinch: 0.62, botPinch: 1.0 },
+      { z: 0.44, yCenter: 0.905, halfWidth: 0.132, halfHeight: 0.070, topPinch: 0.64, botPinch: 1.0 },
+      { z: 0.54, yCenter: 0.902, halfWidth: 0.126, halfHeight: 0.078, topPinch: 0.62, botPinch: 1.0 },
+      { z: 0.64, yCenter: 0.888, halfWidth: 0.116, halfHeight: 0.080, topPinch: 0.60, botPinch: 1.0 },
+      { z: 0.74, yCenter: 0.842, halfWidth: 0.103, halfHeight: 0.068, topPinch: 0.61, botPinch: 1.0 },
+      { z: 0.82, yCenter: 0.785, halfWidth: 0.090, halfHeight: 0.052, topPinch: 0.62, botPinch: 1.0 },
     ];
     exhaustPlacement = {
       pipePos: [-0.145, 0.46, -0.48],
@@ -900,48 +971,46 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
       canRotX: Math.PI / 2 + 0.30,
     };
   } else if (m === 'KTM') {
-    // KTM RC16: angular faceted fairing, diamond beak scoop, tri-plane serrated wings, EXPOSED ORANGE STEEL TRELLIS, squared ducktail, twin stacked cans
+    // KTM RC16: angular faceted fairing, sharp-raked beak intake, swept tri-plane wings, EXPOSED ORANGE STEEL TRELLIS
     fairingStations = [
-      { z: 0.00, yCenter: 0.61, halfWidth: 0.136, halfHeight: 0.215, topPinch: 0.68, botPinch: 0.72, creaseAmp: 0.014 },
-      { z: 0.24, yCenter: 0.63, halfWidth: 0.184, halfHeight: 0.224, topPinch: 0.70, botPinch: 0.68, creaseAmp: 0.018 },
-      { z: 0.46, yCenter: 0.66, halfWidth: 0.204, halfHeight: 0.218, topPinch: 0.72, botPinch: 0.64, creaseAmp: 0.020 },
-      { z: 0.70, yCenter: 0.68, halfWidth: 0.168, halfHeight: 0.188, topPinch: 0.68, botPinch: 0.62, creaseAmp: 0.014 },
-      { z: 0.88, yCenter: 0.70, halfWidth: 0.098, halfHeight: 0.126, topPinch: 0.64, botPinch: 0.62 },
-      { z: 1.03, yCenter: 0.71, halfWidth: 0.036, halfHeight: 0.056, topPinch: 0.76, botPinch: 0.72 },
+      { z: 0.00, yCenter: 0.57, halfWidth: 0.136, halfHeight: 0.252, topPinch: 0.68, botPinch: 0.74, creaseAmp: 0.014 },
+      { z: 0.12, yCenter: 0.58, halfWidth: 0.162, halfHeight: 0.256, topPinch: 0.69, botPinch: 0.72, creaseAmp: 0.016 },
+      { z: 0.24, yCenter: 0.59, halfWidth: 0.184, halfHeight: 0.258, topPinch: 0.70, botPinch: 0.70, creaseAmp: 0.018 },
+      { z: 0.36, yCenter: 0.60, halfWidth: 0.198, halfHeight: 0.248, topPinch: 0.71, botPinch: 0.68, creaseAmp: 0.019 },
+      { z: 0.48, yCenter: 0.618, halfWidth: 0.204, halfHeight: 0.218, topPinch: 0.72, botPinch: 0.67, creaseAmp: 0.020 },
+      { z: 0.60, yCenter: 0.630, halfWidth: 0.188, halfHeight: 0.190, topPinch: 0.70, botPinch: 0.68, creaseAmp: 0.017 },
+      { z: 0.70, yCenter: 0.638, halfWidth: 0.162, halfHeight: 0.164, topPinch: 0.66, botPinch: 0.72, creaseAmp: 0.013 },
+      { z: 0.78, yCenter: 0.638, halfWidth: 0.136, halfHeight: 0.166, topPinch: 0.64, botPinch: 0.78, creaseAmp: 0.008 },
+      { z: 0.85, yCenter: 0.636, halfWidth: 0.108, halfHeight: 0.132, topPinch: 0.62, botPinch: 0.84 },
+      { z: 0.91, yCenter: 0.628, halfWidth: 0.082, halfHeight: 0.096, topPinch: 0.64, botPinch: 0.88 },
+      { z: 0.96, yCenter: 0.618, halfWidth: 0.056, halfHeight: 0.064, topPinch: 0.68, botPinch: 0.92 },
     ];
     intakeShape = new THREE.Shape();
-    intakeShape.moveTo(0, -0.034);
-    intakeShape.lineTo(0.058, -0.008);
-    intakeShape.lineTo(0.038, 0.034);
-    intakeShape.lineTo(-0.038, 0.034);
-    intakeShape.lineTo(-0.058, -0.008);
+    intakeShape.moveTo(0, -0.028);
+    intakeShape.lineTo(0.056, -0.006);
+    intakeShape.lineTo(0.036, 0.028);
+    intakeShape.lineTo(-0.036, 0.028);
+    intakeShape.lineTo(-0.056, -0.006);
     intakeShape.closePath();
 
     wingTopPts = [
-      [0, 0],
-      [0.295, -0.065],
-      [0.315, -0.175],
-      [0.025, -0.11],
+      [0, 0.01],
+      [0.245, -0.045],
+      [0.265, -0.125],
+      [0.025, -0.085],
     ];
     wingLowPts = [
       [0, 0],
-      [0.22, -0.045],
-      [0.235, -0.115],
-      [0.02, -0.075],
+      [0.195, -0.032],
+      [0.210, -0.092],
+      [0.02, -0.062],
     ];
     endplateShape = new THREE.Shape();
-    endplateShape.moveTo(-0.06, -0.095);
-    endplateShape.lineTo(0.065, -0.045);
-    endplateShape.lineTo(0.048, 0.048);
-    endplateShape.lineTo(-0.045, 0.032);
+    endplateShape.moveTo(-0.036, -0.046);
+    endplateShape.lineTo(0.038, -0.022);
+    endplateShape.lineTo(0.030, 0.030);
+    endplateShape.lineTo(-0.028, 0.018);
     endplateShape.closePath();
-
-    sidepodShape = new THREE.Shape();
-    sidepodShape.moveTo(-0.26, -0.025);
-    sidepodShape.lineTo(0.22, -0.015);
-    sidepodShape.lineTo(0.25, 0.052);
-    sidepodShape.lineTo(-0.18, 0.068);
-    sidepodShape.closePath();
 
     chassisFrameGeo = createKtmTrellisFrameGeometry();
 
@@ -961,7 +1030,9 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
 
     tailStations = [
       { z: -0.99, yCenter: 0.915, halfWidth: 0.062, halfHeight: 0.038, topPinch: 0.88, botPinch: 0.72 },
+      { z: -0.87, yCenter: 0.892, halfWidth: 0.084, halfHeight: 0.051, topPinch: 0.86, botPinch: 0.71 },
       { z: -0.74, yCenter: 0.87, halfWidth: 0.102, halfHeight: 0.062, topPinch: 0.85, botPinch: 0.70 },
+      { z: -0.60, yCenter: 0.84, halfWidth: 0.116, halfHeight: 0.072, topPinch: 0.84, botPinch: 0.71 },
       { z: -0.48, yCenter: 0.81, halfWidth: 0.122, halfHeight: 0.078, topPinch: 0.84, botPinch: 0.72 },
       { z: -0.26, yCenter: 0.77, halfWidth: 0.114, halfHeight: 0.070, topPinch: 0.86, botPinch: 0.80 },
     ];
@@ -973,9 +1044,11 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
     finShape.closePath();
 
     windscreenStations = [
-      { z: 0.44, yCenter: 0.90, halfWidth: 0.122, halfHeight: 0.064, topPinch: 0.58, botPinch: 1.0 },
-      { z: 0.64, yCenter: 0.89, halfWidth: 0.106, halfHeight: 0.074, topPinch: 0.54, botPinch: 1.0 },
-      { z: 0.82, yCenter: 0.82, halfWidth: 0.080, halfHeight: 0.048, topPinch: 0.56, botPinch: 1.0 },
+      { z: 0.44, yCenter: 0.895, halfWidth: 0.122, halfHeight: 0.064, topPinch: 0.58, botPinch: 1.0 },
+      { z: 0.54, yCenter: 0.892, halfWidth: 0.115, halfHeight: 0.070, topPinch: 0.56, botPinch: 1.0 },
+      { z: 0.64, yCenter: 0.876, halfWidth: 0.106, halfHeight: 0.072, topPinch: 0.54, botPinch: 1.0 },
+      { z: 0.74, yCenter: 0.830, halfWidth: 0.092, halfHeight: 0.060, topPinch: 0.55, botPinch: 1.0 },
+      { z: 0.82, yCenter: 0.775, halfWidth: 0.080, halfHeight: 0.045, topPinch: 0.56, botPinch: 1.0 },
     ];
     exhaustPlacement = {
       pipePos: [-0.15, 0.40, -0.46],
@@ -990,46 +1063,44 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
   } else if (m === 'Honda') {
     // Honda RC213V (2026): compact V-slot nose, swept crescent boomerang wings, slim carbon-hybrid frame, dual right exhaust
     fairingStations = [
-      { z: 0.01, yCenter: 0.61, halfWidth: 0.134, halfHeight: 0.214, topPinch: 0.72, botPinch: 0.74 },
-      { z: 0.24, yCenter: 0.63, halfWidth: 0.182, halfHeight: 0.220, topPinch: 0.74, botPinch: 0.70 },
-      { z: 0.46, yCenter: 0.65, halfWidth: 0.204, halfHeight: 0.216, topPinch: 0.75, botPinch: 0.68 },
-      { z: 0.69, yCenter: 0.67, halfWidth: 0.168, halfHeight: 0.188, topPinch: 0.72, botPinch: 0.64 },
-      { z: 0.87, yCenter: 0.69, halfWidth: 0.102, halfHeight: 0.128, topPinch: 0.68, botPinch: 0.64 },
-      { z: 1.00, yCenter: 0.70, halfWidth: 0.040, halfHeight: 0.058, topPinch: 0.78, botPinch: 0.76 },
+      { z: 0.01, yCenter: 0.57, halfWidth: 0.134, halfHeight: 0.250, topPinch: 0.72, botPinch: 0.76 },
+      { z: 0.13, yCenter: 0.58, halfWidth: 0.160, halfHeight: 0.254, topPinch: 0.73, botPinch: 0.74 },
+      { z: 0.24, yCenter: 0.59, halfWidth: 0.182, halfHeight: 0.255, topPinch: 0.74, botPinch: 0.72 },
+      { z: 0.36, yCenter: 0.60, halfWidth: 0.197, halfHeight: 0.244, topPinch: 0.75, botPinch: 0.70 },
+      { z: 0.48, yCenter: 0.616, halfWidth: 0.204, halfHeight: 0.216, topPinch: 0.75, botPinch: 0.69 },
+      { z: 0.60, yCenter: 0.628, halfWidth: 0.186, halfHeight: 0.188, topPinch: 0.73, botPinch: 0.70 },
+      { z: 0.70, yCenter: 0.636, halfWidth: 0.160, halfHeight: 0.164, topPinch: 0.69, botPinch: 0.73 },
+      { z: 0.78, yCenter: 0.636, halfWidth: 0.136, halfHeight: 0.166, topPinch: 0.66, botPinch: 0.78 },
+      { z: 0.84, yCenter: 0.635, halfWidth: 0.112, halfHeight: 0.134, topPinch: 0.64, botPinch: 0.84 },
+      { z: 0.90, yCenter: 0.628, halfWidth: 0.084, halfHeight: 0.098, topPinch: 0.66, botPinch: 0.88 },
+      { z: 0.95, yCenter: 0.618, halfWidth: 0.058, halfHeight: 0.066, topPinch: 0.70, botPinch: 0.92 },
     ];
     intakeShape = new THREE.Shape();
-    intakeShape.moveTo(-0.054, -0.022);
+    intakeShape.moveTo(-0.052, -0.020);
     intakeShape.lineTo(0, -0.008);
-    intakeShape.lineTo(0.054, -0.022);
-    intakeShape.lineTo(0.044, 0.028);
-    intakeShape.lineTo(-0.044, 0.028);
+    intakeShape.lineTo(0.052, -0.020);
+    intakeShape.lineTo(0.042, 0.024);
+    intakeShape.lineTo(-0.042, 0.024);
     intakeShape.closePath();
 
     wingTopPts = [
-      [0, 0],
-      [0.265, -0.048],
-      [0.305, -0.155],
-      [0.035, -0.085],
+      [0, 0.01],
+      [0.230, -0.038],
+      [0.265, -0.118],
+      [0.032, -0.072],
     ];
     wingLowPts = [
       [0, 0],
-      [0.19, -0.025],
-      [0.21, -0.075],
-      [0.02, -0.05],
+      [0.175, -0.020],
+      [0.195, -0.066],
+      [0.02, -0.046],
     ];
     endplateShape = new THREE.Shape();
-    endplateShape.moveTo(-0.045, -0.065);
-    endplateShape.lineTo(0.055, -0.025);
-    endplateShape.lineTo(0.045, 0.030);
-    endplateShape.lineTo(-0.035, 0.018);
+    endplateShape.moveTo(-0.032, -0.038);
+    endplateShape.lineTo(0.036, -0.018);
+    endplateShape.lineTo(0.028, 0.024);
+    endplateShape.lineTo(-0.026, 0.014);
     endplateShape.closePath();
-
-    sidepodShape = new THREE.Shape();
-    sidepodShape.moveTo(-0.26, -0.025);
-    sidepodShape.lineTo(0.22, -0.018);
-    sidepodShape.lineTo(0.25, 0.048);
-    sidepodShape.lineTo(-0.18, 0.060);
-    sidepodShape.closePath();
 
     const fShape = new THREE.Shape();
     fShape.moveTo(-0.37, -0.04);
@@ -1065,7 +1136,9 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
 
     tailStations = [
       { z: -0.96, yCenter: 0.900, halfWidth: 0.050, halfHeight: 0.040, topPinch: 0.70, botPinch: 0.66 },
+      { z: -0.84, yCenter: 0.878, halfWidth: 0.074, halfHeight: 0.053, topPinch: 0.73, botPinch: 0.67 },
       { z: -0.72, yCenter: 0.855, halfWidth: 0.092, halfHeight: 0.064, topPinch: 0.76, botPinch: 0.68 },
+      { z: -0.59, yCenter: 0.830, halfWidth: 0.108, halfHeight: 0.073, topPinch: 0.78, botPinch: 0.70 },
       { z: -0.47, yCenter: 0.805, halfWidth: 0.116, halfHeight: 0.078, topPinch: 0.80, botPinch: 0.72 },
       { z: -0.26, yCenter: 0.77, halfWidth: 0.112, halfHeight: 0.070, topPinch: 0.84, botPinch: 0.80 },
     ];
@@ -1077,9 +1150,11 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
     finShape.closePath();
 
     windscreenStations = [
-      { z: 0.44, yCenter: 0.895, halfWidth: 0.124, halfHeight: 0.064, topPinch: 0.60, botPinch: 1.0 },
-      { z: 0.64, yCenter: 0.885, halfWidth: 0.108, halfHeight: 0.074, topPinch: 0.58, botPinch: 1.0 },
-      { z: 0.82, yCenter: 0.82, halfWidth: 0.082, halfHeight: 0.050, topPinch: 0.60, botPinch: 1.0 },
+      { z: 0.44, yCenter: 0.892, halfWidth: 0.124, halfHeight: 0.064, topPinch: 0.60, botPinch: 1.0 },
+      { z: 0.54, yCenter: 0.888, halfWidth: 0.117, halfHeight: 0.070, topPinch: 0.59, botPinch: 1.0 },
+      { z: 0.64, yCenter: 0.874, halfWidth: 0.108, halfHeight: 0.072, topPinch: 0.58, botPinch: 1.0 },
+      { z: 0.74, yCenter: 0.830, halfWidth: 0.094, halfHeight: 0.061, topPinch: 0.59, botPinch: 1.0 },
+      { z: 0.82, yCenter: 0.778, halfWidth: 0.082, halfHeight: 0.047, topPinch: 0.60, botPinch: 1.0 },
     ];
     exhaustPlacement = {
       pipePos: [-0.15, 0.40, -0.46],
@@ -1092,44 +1167,42 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
       canRotX: Math.PI / 2 + 0.24,
     };
   } else if (m === 'Yamaha') {
-    // Yamaha YZR-M1 V4: curved oval M1 mouth, boxed ducted wings, high fairing cutaway exposing thick silver Deltabox beam, slim M1 tail, stubby single right exhaust
+    // Yamaha YZR-M1 V4: curved oval M1 mouth, compact ducted wings, high fairing cutaway exposing thick silver Deltabox beam
     fairingStations = [
-      { z: 0.02, yCenter: 0.59, halfWidth: 0.132, halfHeight: 0.195, topPinch: 0.76, botPinch: 0.78 },
-      { z: 0.24, yCenter: 0.62, halfWidth: 0.184, halfHeight: 0.214, topPinch: 0.78, botPinch: 0.74 },
-      { z: 0.46, yCenter: 0.65, halfWidth: 0.208, halfHeight: 0.220, topPinch: 0.80, botPinch: 0.72 },
-      { z: 0.69, yCenter: 0.67, halfWidth: 0.172, halfHeight: 0.192, topPinch: 0.76, botPinch: 0.68 },
-      { z: 0.87, yCenter: 0.69, halfWidth: 0.106, halfHeight: 0.132, topPinch: 0.74, botPinch: 0.70 },
-      { z: 1.00, yCenter: 0.70, halfWidth: 0.048, halfHeight: 0.064, topPinch: 0.86, botPinch: 0.86 },
+      { z: 0.02, yCenter: 0.555, halfWidth: 0.132, halfHeight: 0.238, topPinch: 0.74, botPinch: 0.78 },
+      { z: 0.13, yCenter: 0.57, halfWidth: 0.160, halfHeight: 0.246, topPinch: 0.75, botPinch: 0.76 },
+      { z: 0.24, yCenter: 0.585, halfWidth: 0.184, halfHeight: 0.252, topPinch: 0.76, botPinch: 0.74 },
+      { z: 0.36, yCenter: 0.60, halfWidth: 0.200, halfHeight: 0.248, topPinch: 0.77, botPinch: 0.73 },
+      { z: 0.48, yCenter: 0.618, halfWidth: 0.208, halfHeight: 0.220, topPinch: 0.78, botPinch: 0.72 },
+      { z: 0.60, yCenter: 0.628, halfWidth: 0.190, halfHeight: 0.192, topPinch: 0.76, botPinch: 0.72 },
+      { z: 0.70, yCenter: 0.636, halfWidth: 0.166, halfHeight: 0.166, topPinch: 0.72, botPinch: 0.74 },
+      { z: 0.78, yCenter: 0.638, halfWidth: 0.140, halfHeight: 0.168, topPinch: 0.69, botPinch: 0.79 },
+      { z: 0.84, yCenter: 0.636, halfWidth: 0.116, halfHeight: 0.136, topPinch: 0.66, botPinch: 0.85 },
+      { z: 0.90, yCenter: 0.628, halfWidth: 0.088, halfHeight: 0.102, topPinch: 0.68, botPinch: 0.90 },
+      { z: 0.95, yCenter: 0.620, halfWidth: 0.062, halfHeight: 0.070, topPinch: 0.72, botPinch: 0.94 },
     ];
     intakeShape = new THREE.Shape();
-    intakeShape.absellipse(0, 0, 0.058, 0.030, 0, Math.PI * 2, false, 0);
+    intakeShape.absellipse(0, 0, 0.056, 0.025, 0, Math.PI * 2, false, 0);
 
     wingTopPts = [
-      [0, 0],
-      [0.275, -0.032],
-      [0.285, -0.132],
-      [0.02, -0.105],
+      [0, 0.01],
+      [0.240, -0.026],
+      [0.255, -0.108],
+      [0.02, -0.086],
     ];
     wingLowPts = [
       [0, 0],
-      [0.245, -0.024],
-      [0.255, -0.095],
-      [0.02, -0.075],
+      [0.215, -0.020],
+      [0.228, -0.082],
+      [0.02, -0.064],
     ];
-    // Boxed outer vertical duct endwall
+    // Slimmer, swept vertical duct fence
     endplateShape = new THREE.Shape();
-    endplateShape.moveTo(-0.055, -0.095);
-    endplateShape.lineTo(0.058, -0.095);
-    endplateShape.lineTo(0.058, 0.042);
-    endplateShape.lineTo(-0.055, 0.042);
+    endplateShape.moveTo(-0.034, -0.048);
+    endplateShape.lineTo(0.036, -0.042);
+    endplateShape.lineTo(0.032, 0.028);
+    endplateShape.lineTo(-0.030, 0.024);
     endplateShape.closePath();
-
-    sidepodShape = new THREE.Shape();
-    sidepodShape.moveTo(-0.24, -0.022);
-    sidepodShape.lineTo(0.21, -0.015);
-    sidepodShape.lineTo(0.24, 0.045);
-    sidepodShape.lineTo(-0.18, 0.058);
-    sidepodShape.closePath();
 
     // Thick iconic silver Deltabox twin-spar aluminum beam
     const fShape = new THREE.Shape();
@@ -1166,7 +1239,9 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
 
     tailStations = [
       { z: -0.96, yCenter: 0.895, halfWidth: 0.054, halfHeight: 0.040, topPinch: 0.74, botPinch: 0.68 },
+      { z: -0.84, yCenter: 0.876, halfWidth: 0.076, halfHeight: 0.053, topPinch: 0.76, botPinch: 0.69 },
       { z: -0.72, yCenter: 0.855, halfWidth: 0.094, halfHeight: 0.064, topPinch: 0.78, botPinch: 0.70 },
+      { z: -0.59, yCenter: 0.830, halfWidth: 0.110, halfHeight: 0.074, topPinch: 0.80, botPinch: 0.71 },
       { z: -0.47, yCenter: 0.805, halfWidth: 0.118, halfHeight: 0.080, topPinch: 0.82, botPinch: 0.72 },
       { z: -0.26, yCenter: 0.77, halfWidth: 0.114, halfHeight: 0.070, topPinch: 0.86, botPinch: 0.80 },
     ];
@@ -1178,9 +1253,11 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
     finShape.closePath();
 
     windscreenStations = [
-      { z: 0.44, yCenter: 0.90, halfWidth: 0.128, halfHeight: 0.068, topPinch: 0.64, botPinch: 1.0 },
-      { z: 0.64, yCenter: 0.89, halfWidth: 0.112, halfHeight: 0.078, topPinch: 0.60, botPinch: 1.0 },
-      { z: 0.82, yCenter: 0.82, halfWidth: 0.086, halfHeight: 0.054, topPinch: 0.62, botPinch: 1.0 },
+      { z: 0.44, yCenter: 0.896, halfWidth: 0.128, halfHeight: 0.066, topPinch: 0.64, botPinch: 1.0 },
+      { z: 0.54, yCenter: 0.892, halfWidth: 0.121, halfHeight: 0.074, topPinch: 0.62, botPinch: 1.0 },
+      { z: 0.64, yCenter: 0.878, halfWidth: 0.112, halfHeight: 0.076, topPinch: 0.60, botPinch: 1.0 },
+      { z: 0.74, yCenter: 0.832, halfWidth: 0.098, halfHeight: 0.064, topPinch: 0.61, botPinch: 1.0 },
+      { z: 0.82, yCenter: 0.780, halfWidth: 0.086, halfHeight: 0.050, topPinch: 0.62, botPinch: 1.0 },
     ];
     exhaustPlacement = {
       pipePos: [-0.155, 0.36, -0.44],
@@ -1193,47 +1270,45 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
       canRotX: Math.PI / 2 + 0.18,
     };
   } else {
-    // Ducati Desmosedici GP26 (Reference Gold Standard matching all 7 attached Ducati Lenovo views)
+    // Ducati Desmosedici GP26 (sharp wedge nose + biplane wings + full-height side fairing flowing to bellypan)
     fairingStations = [
-      { z: 0.02, yCenter: 0.61, halfWidth: 0.140, halfHeight: 0.220, topPinch: 0.72, botPinch: 0.76 },
-      { z: 0.24, yCenter: 0.63, halfWidth: 0.194, halfHeight: 0.232, topPinch: 0.74, botPinch: 0.72 },
-      { z: 0.46, yCenter: 0.65, halfWidth: 0.216, halfHeight: 0.226, topPinch: 0.76, botPinch: 0.68 },
-      { z: 0.68, yCenter: 0.67, halfWidth: 0.180, halfHeight: 0.196, topPinch: 0.72, botPinch: 0.64 },
-      { z: 0.86, yCenter: 0.69, halfWidth: 0.112, halfHeight: 0.136, topPinch: 0.68, botPinch: 0.65 },
-      { z: 1.01, yCenter: 0.70, halfWidth: 0.048, halfHeight: 0.066, topPinch: 0.82, botPinch: 0.80 },
+      { z: 0.02, yCenter: 0.57, halfWidth: 0.140, halfHeight: 0.256, topPinch: 0.72, botPinch: 0.76 },
+      { z: 0.13, yCenter: 0.58, halfWidth: 0.170, halfHeight: 0.262, topPinch: 0.73, botPinch: 0.74 },
+      { z: 0.24, yCenter: 0.59, halfWidth: 0.194, halfHeight: 0.264, topPinch: 0.74, botPinch: 0.72 },
+      { z: 0.36, yCenter: 0.60, halfWidth: 0.210, halfHeight: 0.252, topPinch: 0.75, botPinch: 0.70 },
+      { z: 0.48, yCenter: 0.616, halfWidth: 0.216, halfHeight: 0.222, topPinch: 0.76, botPinch: 0.69 },
+      { z: 0.60, yCenter: 0.628, halfWidth: 0.196, halfHeight: 0.192, topPinch: 0.74, botPinch: 0.70 },
+      { z: 0.70, yCenter: 0.636, halfWidth: 0.170, halfHeight: 0.166, topPinch: 0.69, botPinch: 0.74 },
+      { z: 0.78, yCenter: 0.638, halfWidth: 0.144, halfHeight: 0.172, topPinch: 0.66, botPinch: 0.80 },
+      { z: 0.84, yCenter: 0.636, halfWidth: 0.120, halfHeight: 0.140, topPinch: 0.63, botPinch: 0.86 },
+      { z: 0.90, yCenter: 0.628, halfWidth: 0.092, halfHeight: 0.104, topPinch: 0.64, botPinch: 0.90 },
+      { z: 0.95, yCenter: 0.620, halfWidth: 0.064, halfHeight: 0.070, topPinch: 0.68, botPinch: 0.94 },
     ];
     intakeShape = new THREE.Shape();
-    intakeShape.moveTo(-0.068, -0.024);
-    intakeShape.lineTo(0.068, -0.024);
-    intakeShape.lineTo(0.048, 0.032);
-    intakeShape.lineTo(-0.048, 0.032);
+    intakeShape.moveTo(-0.064, -0.020);
+    intakeShape.lineTo(0.064, -0.020);
+    intakeShape.lineTo(0.046, 0.026);
+    intakeShape.lineTo(-0.046, 0.026);
     intakeShape.closePath();
 
     wingTopPts = [
-      [0, 0],
-      [0.285, -0.055],
-      [0.305, -0.148],
-      [0.03, -0.095],
+      [0, 0.01],
+      [0.245, -0.042],
+      [0.265, -0.118],
+      [0.025, -0.078],
     ];
     wingLowPts = [
       [0, 0],
-      [0.225, -0.042],
-      [0.240, -0.112],
-      [0.024, -0.074],
+      [0.195, -0.032],
+      [0.210, -0.088],
+      [0.022, -0.058],
     ];
     endplateShape = new THREE.Shape();
-    endplateShape.moveTo(-0.058, -0.088);
-    endplateShape.lineTo(0.068, -0.035);
-    endplateShape.lineTo(0.056, 0.044);
-    endplateShape.lineTo(-0.046, 0.024);
+    endplateShape.moveTo(-0.036, -0.044);
+    endplateShape.lineTo(0.040, -0.020);
+    endplateShape.lineTo(0.032, 0.028);
+    endplateShape.lineTo(-0.030, 0.016);
     endplateShape.closePath();
-
-    sidepodShape = new THREE.Shape();
-    sidepodShape.moveTo(-0.28, -0.03);
-    sidepodShape.lineTo(0.24, -0.02);
-    sidepodShape.lineTo(0.28, 0.055);
-    sidepodShape.lineTo(-0.20, 0.07);
-    sidepodShape.closePath();
 
     const fShape = new THREE.Shape();
     fShape.moveTo(-0.38, -0.05);
@@ -1269,7 +1344,9 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
 
     tailStations = [
       { z: -0.98, yCenter: 0.910, halfWidth: 0.056, halfHeight: 0.044, topPinch: 0.72, botPinch: 0.65 },
+      { z: -0.86, yCenter: 0.886, halfWidth: 0.080, halfHeight: 0.057, topPinch: 0.75, botPinch: 0.67 },
       { z: -0.74, yCenter: 0.86, halfWidth: 0.098, halfHeight: 0.068, topPinch: 0.78, botPinch: 0.68 },
+      { z: -0.61, yCenter: 0.834, halfWidth: 0.114, halfHeight: 0.078, topPinch: 0.80, botPinch: 0.70 },
       { z: -0.48, yCenter: 0.81, halfWidth: 0.124, halfHeight: 0.084, topPinch: 0.82, botPinch: 0.72 },
       { z: -0.26, yCenter: 0.77, halfWidth: 0.118, halfHeight: 0.072, topPinch: 0.85, botPinch: 0.80 },
     ];
@@ -1281,9 +1358,11 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
     finShape.closePath();
 
     windscreenStations = [
-      { z: 0.44, yCenter: 0.90, halfWidth: 0.128, halfHeight: 0.066, topPinch: 0.62, botPinch: 1.0 },
-      { z: 0.64, yCenter: 0.89, halfWidth: 0.112, halfHeight: 0.076, topPinch: 0.58, botPinch: 1.0 },
-      { z: 0.82, yCenter: 0.82, halfWidth: 0.085, halfHeight: 0.052, topPinch: 0.60, botPinch: 1.0 },
+      { z: 0.44, yCenter: 0.896, halfWidth: 0.128, halfHeight: 0.066, topPinch: 0.62, botPinch: 1.0 },
+      { z: 0.54, yCenter: 0.892, halfWidth: 0.121, halfHeight: 0.072, topPinch: 0.60, botPinch: 1.0 },
+      { z: 0.64, yCenter: 0.878, halfWidth: 0.112, halfHeight: 0.074, topPinch: 0.58, botPinch: 1.0 },
+      { z: 0.74, yCenter: 0.832, halfWidth: 0.098, halfHeight: 0.062, topPinch: 0.59, botPinch: 1.0 },
+      { z: 0.82, yCenter: 0.780, halfWidth: 0.085, halfHeight: 0.048, topPinch: 0.60, botPinch: 1.0 },
     ];
     exhaustPlacement = {
       pipePos: [-0.12, 0.46, -0.50],
@@ -1302,27 +1381,27 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
     LIVERY_ATLAS.leftSide,
     LIVERY_ATLAS.rightSide,
     LIVERY_ATLAS.frontNose,
-    4,
-    12
+    8,
+    18
   );
 
   const airIntakeGeo = new THREE.ExtrudeGeometry(intakeShape, {
-    depth: 0.068,
+    depth: 0.034,
     bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.006,
+    bevelThickness: 0.005,
+    bevelSize: 0.004,
     bevelSegments: 2,
   });
   airIntakeGeo.center();
 
-  const topWings = makeWingletPair(wingTopPts, 0.016, LIVERY_ATLAS.wingTop);
-  const lowWings = makeWingletPair(wingLowPts, 0.013, null);
+  const topWings = makeWingletPair(wingTopPts, 0.011, LIVERY_ATLAS.wingTop);
+  const lowWings = makeWingletPair(wingLowPts, 0.009, null);
 
   const epRaw = new THREE.ExtrudeGeometry(endplateShape, {
-    depth: 0.012,
+    depth: 0.006,
     bevelEnabled: true,
-    bevelThickness: 0.003,
-    bevelSize: 0.003,
+    bevelThickness: 0.002,
+    bevelSize: 0.002,
     bevelSegments: 1,
   });
   epRaw.center();
@@ -1330,15 +1409,7 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
   const wingletEndplateGeo = remapExtrudeToAtlasRect(epRaw, LIVERY_ATLAS.wingEndplate, 'side_upright');
   epRaw.dispose();
 
-  const sidepodGeo = new THREE.ExtrudeGeometry(sidepodShape, {
-    depth: 0.038,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
-    bevelSegments: 2,
-  });
-  sidepodGeo.center();
-  sidepodGeo.rotateY(-Math.PI / 2);
+  const sidepodGeo = createSidepodAeroDuctGeometry(m);
 
   const swingarmGeo = new THREE.ExtrudeGeometry(swingShape, {
     depth: 0.045,
@@ -1373,7 +1444,7 @@ function makeManufacturerGeometrySet(m: ManufacturerId): ManufacturerGeometrySet
   const tailFinGeo = remapExtrudeToAtlasRect(finRaw, LIVERY_ATLAS.tailFin, 'side_upright');
   finRaw.dispose();
 
-  const windscreenGeo = createLoftedBodyGeometry(windscreenStations, 16);
+  const windscreenGeo = createLoftedBodyGeometry(windscreenStations, 22);
 
   return {
     fairingGeo,
@@ -1477,19 +1548,22 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
   brakeDuctGeo.center();
   brakeDuctGeo.rotateY(-Math.PI / 2);
 
-  // Carbon front fork & disc aero shrouds
+  // Sculpted crescent carbon front brake-cooling wheel covers hugging front disc (matching Ducati & Aprilia 2026)
   const fcShape = new THREE.Shape();
-  fcShape.moveTo(-0.075, -0.145);
-  fcShape.lineTo(0.068, -0.115);
-  fcShape.lineTo(0.105, 0.045);
-  fcShape.lineTo(0.045, 0.175);
-  fcShape.lineTo(-0.055, 0.145);
+  fcShape.moveTo(-0.024, -0.135);
+  fcShape.lineTo(0.068, -0.105);
+  fcShape.lineTo(0.118, 0.005);
+  fcShape.lineTo(0.088, 0.115);
+  fcShape.lineTo(0.014, 0.138);
+  fcShape.lineTo(-0.010, 0.062);
+  fcShape.lineTo(0.022, 0.004);
+  fcShape.lineTo(-0.018, -0.068);
   fcShape.closePath();
   const forkCoverGeo = new THREE.ExtrudeGeometry(fcShape, {
-    depth: 0.020,
+    depth: 0.015,
     bevelEnabled: true,
-    bevelThickness: 0.006,
-    bevelSize: 0.006,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
     bevelSegments: 2,
   });
   forkCoverGeo.center();
@@ -1658,28 +1732,29 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
   const footpegGeo = new THREE.CylinderGeometry(0.010, 0.010, 0.068, 8);
   footpegGeo.rotateZ(Math.PI / 2);
 
+  // Exposed honeycomb MotoGP upper coolant radiator + lower oil-cooler matrix framed behind front wheel
   const radShape = new THREE.Shape();
-  radShape.moveTo(-0.135, -0.14);
-  radShape.lineTo(0.135, -0.14);
-  radShape.lineTo(0.155, 0.11);
-  radShape.lineTo(-0.155, 0.11);
+  radShape.moveTo(-0.156, -0.162);
+  radShape.lineTo(0.156, -0.162);
+  radShape.lineTo(0.178, 0.120);
+  radShape.lineTo(-0.178, 0.120);
   radShape.closePath();
-  const radiatorGeo = new THREE.ExtrudeGeometry(radShape, { depth: 0.038, bevelEnabled: false });
+  const radiatorGeo = new THREE.ExtrudeGeometry(radShape, { depth: 0.044, bevelEnabled: false });
   radiatorGeo.center();
 
-  // Lower Belly Pan split cleanly into leftBelly & rightBelly UV zones
+  // Lower Belly Pan integrated flush up into lower side fairing while leaving front radiator face exposed
   const bellyPanGeo = createSplitAtlasLoftGeometry(
     [
-      { z: -0.44, yCenter: 0.26, halfWidth: 0.095, halfHeight: 0.065, topPinch: 1.15, botPinch: 0.68 },
-      { z: -0.10, yCenter: 0.25, halfWidth: 0.138, halfHeight: 0.088, topPinch: 1.1, botPinch: 0.68 },
-      { z: 0.28, yCenter: 0.26, halfWidth: 0.132, halfHeight: 0.086, topPinch: 1.1, botPinch: 0.65 },
-      { z: 0.64, yCenter: 0.32, halfWidth: 0.086, halfHeight: 0.066, topPinch: 1.1, botPinch: 0.6 },
+      { z: -0.44, yCenter: 0.275, halfWidth: 0.102, halfHeight: 0.078, topPinch: 1.12, botPinch: 0.68 },
+      { z: -0.10, yCenter: 0.275, halfWidth: 0.146, halfHeight: 0.102, topPinch: 1.12, botPinch: 0.68 },
+      { z: 0.28, yCenter: 0.285, halfWidth: 0.142, halfHeight: 0.100, topPinch: 1.10, botPinch: 0.66 },
+      { z: 0.52, yCenter: 0.308, halfWidth: 0.102, halfHeight: 0.076, topPinch: 1.08, botPinch: 0.64 },
     ],
     LIVERY_ATLAS.leftBelly,
     LIVERY_ATLAS.rightBelly,
     null,
     4,
-    10
+    12
   );
 
   // Under-seat carbon subframe structural cowl (eliminates see-through waist gap)
@@ -1727,6 +1802,26 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
   const exhaustLowerCanGeo = new THREE.CylinderGeometry(0.030, 0.038, 0.22, 14);
   const exhaustBoreGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.03, 14);
 
+  // Perforated carbon/titanium exhaust heatshield mapped cleanly to LIVERY_ATLAS.exhaustShield + heat-tinted weld collar
+  const exShieldShape = new THREE.Shape();
+  exShieldShape.moveTo(-0.135, -0.026);
+  exShieldShape.lineTo(0.115, -0.042);
+  exShieldShape.lineTo(0.132, 0.034);
+  exShieldShape.lineTo(-0.095, 0.048);
+  exShieldShape.closePath();
+  const exShieldRaw = new THREE.ExtrudeGeometry(exShieldShape, {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 1,
+  });
+  exShieldRaw.center();
+  exShieldRaw.rotateY(-Math.PI / 2);
+  const exhaustShieldGeo = remapExtrudeToAtlasRect(exShieldRaw, LIVERY_ATLAS.exhaustShield, 'side_upright');
+  exShieldRaw.dispose();
+  const exhaustCollarGeo = new THREE.CylinderGeometry(0.039, 0.034, 0.048, 16);
+
   // Showroom tubular steel rear paddock stand
   const standTubeGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.56, 10);
   const standCrossGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.36, 10);
@@ -1737,42 +1832,66 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
   // === HUMAN-QUALITY ANATOMICAL MOTOGP RIDER ===
   const riderPelvisGeo = createLoftedBodyGeometry(
     [
-      { z: -0.10, yCenter: 0.0, halfWidth: 0.125, halfHeight: 0.082, topPinch: 0.88, botPinch: 0.88 },
-      { z: 0.0, yCenter: 0.01, halfWidth: 0.145, halfHeight: 0.095, topPinch: 0.86, botPinch: 0.86 },
-      { z: 0.09, yCenter: 0.01, halfWidth: 0.122, halfHeight: 0.082, topPinch: 0.88, botPinch: 0.88 },
-    ],
-    16
-  );
-
-  const riderTorsoGeo = createLoftedBodyGeometry(
-    [
-      { z: 0.0, yCenter: 0.0, halfWidth: 0.122, halfHeight: 0.092, topPinch: 0.90, botPinch: 0.90 },
-      { z: 0.15, yCenter: 0.02, halfWidth: 0.144, halfHeight: 0.108, topPinch: 0.88, botPinch: 0.86 },
-      { z: 0.34, yCenter: 0.04, halfWidth: 0.168, halfHeight: 0.114, topPinch: 0.85, botPinch: 0.84 },
-      { z: 0.46, yCenter: 0.04, halfWidth: 0.130, halfHeight: 0.088, topPinch: 0.82, botPinch: 0.88 },
+      { z: -0.105, yCenter: 0.002, halfWidth: 0.118, halfHeight: 0.078, topPinch: 0.88, botPinch: 0.88 },
+      { z: -0.050, yCenter: 0.008, halfWidth: 0.138, halfHeight: 0.090, topPinch: 0.86, botPinch: 0.86 },
+      { z: 0.000, yCenter: 0.012, halfWidth: 0.146, halfHeight: 0.094, topPinch: 0.86, botPinch: 0.85 },
+      { z: 0.048, yCenter: 0.011, halfWidth: 0.136, halfHeight: 0.088, topPinch: 0.87, botPinch: 0.87 },
+      { z: 0.092, yCenter: 0.008, halfWidth: 0.118, halfHeight: 0.078, topPinch: 0.88, botPinch: 0.88 },
     ],
     20
   );
 
-  const riderHumpGeo = createLoftedBodyGeometry(
+  // 7-station sculpted athletic rider torso (lumbar -> waist -> obliques -> lats/ribcage -> pecs/clavicle -> shoulder slope -> collar)
+  const riderTorsoGeo = createLoftedBodyGeometry(
     [
-      { z: 0.04, yCenter: 0.01, halfWidth: 0.046, halfHeight: 0.036, topPinch: 0.68, botPinch: 1.0 },
-      { z: 0.22, yCenter: 0.03, halfWidth: 0.068, halfHeight: 0.058, topPinch: 0.65, botPinch: 1.0 },
-      { z: 0.38, yCenter: 0.04, halfWidth: 0.074, halfHeight: 0.066, topPinch: 0.68, botPinch: 1.0 },
+      { z: -0.02, yCenter: 0.002, halfWidth: 0.118, halfHeight: 0.088, topPinch: 0.90, botPinch: 0.90 },
+      { z: 0.07, yCenter: 0.010, halfWidth: 0.128, halfHeight: 0.096, topPinch: 0.89, botPinch: 0.88 },
+      { z: 0.16, yCenter: 0.022, halfWidth: 0.144, halfHeight: 0.108, topPinch: 0.88, botPinch: 0.86 },
+      { z: 0.25, yCenter: 0.034, halfWidth: 0.162, halfHeight: 0.114, topPinch: 0.86, botPinch: 0.84 },
+      { z: 0.34, yCenter: 0.042, halfWidth: 0.172, halfHeight: 0.114, topPinch: 0.84, botPinch: 0.84 },
+      { z: 0.42, yCenter: 0.042, halfWidth: 0.152, halfHeight: 0.098, topPinch: 0.82, botPinch: 0.86 },
+      { z: 0.47, yCenter: 0.036, halfWidth: 0.104, halfHeight: 0.074, topPinch: 0.84, botPinch: 0.88 },
     ],
-    14
+    24
   );
 
-  const riderShoulderGeo = new THREE.SphereGeometry(0.068, 14, 12);
+  const riderHumpGeo = createLoftedBodyGeometry(
+    [
+      { z: 0.06, yCenter: 0.008, halfWidth: 0.042, halfHeight: 0.026, topPinch: 0.70, botPinch: 1.0 },
+      { z: 0.16, yCenter: 0.016, halfWidth: 0.056, halfHeight: 0.036, topPinch: 0.68, botPinch: 1.0 },
+      { z: 0.27, yCenter: 0.024, halfWidth: 0.064, halfHeight: 0.042, topPinch: 0.66, botPinch: 1.0 },
+      { z: 0.36, yCenter: 0.026, halfWidth: 0.060, halfHeight: 0.038, topPinch: 0.70, botPinch: 1.0 },
+      { z: 0.43, yCenter: 0.020, halfWidth: 0.044, halfHeight: 0.028, topPinch: 0.74, botPinch: 1.0 },
+    ],
+    18
+  );
 
+  // Flush anatomical deltoid shoulder sleeve blending torso into upper arm
+  const riderShoulderGeo = createLoftedBodyGeometry(
+    [
+      { z: -0.052, yCenter: 0.002, halfWidth: 0.044, halfHeight: 0.042, topPinch: 0.88, botPinch: 0.88 },
+      { z: -0.014, yCenter: 0.004, halfWidth: 0.056, halfHeight: 0.054, topPinch: 0.86, botPinch: 0.88 },
+      { z: 0.024, yCenter: 0.002, halfWidth: 0.054, halfHeight: 0.052, topPinch: 0.86, botPinch: 0.88 },
+      { z: 0.056, yCenter: -0.004, halfWidth: 0.038, halfHeight: 0.038, topPinch: 0.88, botPinch: 0.90 },
+    ],
+    16
+  );
+
+  const elbowJointGeo = new THREE.SphereGeometry(0.041, 14, 12);
+  const kneeJointGeo = new THREE.SphereGeometry(0.052, 14, 12);
+
+  // 7-station sculpted rounded full-face MotoGP helmet
   const riderHelmetGeo = createLoftedBodyGeometry(
     [
-      { z: -0.148, yCenter: 0.015, halfWidth: 0.088, halfHeight: 0.092, topPinch: 0.82, botPinch: 0.86 },
-      { z: -0.02, yCenter: 0.01, halfWidth: 0.115, halfHeight: 0.118, topPinch: 0.84, botPinch: 0.86 },
-      { z: 0.088, yCenter: -0.005, halfWidth: 0.105, halfHeight: 0.112, topPinch: 0.82, botPinch: 0.80 },
-      { z: 0.150, yCenter: -0.025, halfWidth: 0.066, halfHeight: 0.074, topPinch: 0.78, botPinch: 0.78 },
+      { z: -0.148, yCenter: 0.010, halfWidth: 0.088, halfHeight: 0.088, topPinch: 0.84, botPinch: 0.88 },
+      { z: -0.084, yCenter: 0.012, halfWidth: 0.108, halfHeight: 0.112, topPinch: 0.85, botPinch: 0.88 },
+      { z: -0.008, yCenter: 0.010, halfWidth: 0.116, halfHeight: 0.120, topPinch: 0.85, botPinch: 0.88 },
+      { z: 0.058, yCenter: 0.004, halfWidth: 0.112, halfHeight: 0.116, topPinch: 0.84, botPinch: 0.84 },
+      { z: 0.108, yCenter: -0.006, halfWidth: 0.098, halfHeight: 0.106, topPinch: 0.82, botPinch: 0.82 },
+      { z: 0.142, yCenter: -0.018, halfWidth: 0.072, halfHeight: 0.082, topPinch: 0.80, botPinch: 0.80 },
+      { z: 0.158, yCenter: -0.026, halfWidth: 0.042, halfHeight: 0.050, topPinch: 0.82, botPinch: 0.84 },
     ],
-    22
+    26
   );
 
   const chinShape = new THREE.Shape();
@@ -1807,18 +1926,18 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
   riderSpoilerGeo.rotateY(-Math.PI / 2);
 
   const riderVisorGeo = new THREE.CylinderGeometry(
-    0.110,
-    0.110,
-    0.070,
-    22,
+    0.112,
+    0.114,
+    0.072,
+    26,
     1,
     true,
-    -Math.PI * 0.40,
-    Math.PI * 0.80
+    -Math.PI * 0.42,
+    Math.PI * 0.84
   );
 
-  const riderUpperArmGeo = createTaperedLimbGeometry(0.054, 0.048, 0.040, 0.25);
-  const riderForearmGeo = createTaperedLimbGeometry(0.044, 0.040, 0.031, 0.23);
+  const riderUpperArmGeo = createTaperedLimbGeometry(0.054, 0.050, 0.041, 0.25);
+  const riderForearmGeo = createTaperedLimbGeometry(0.044, 0.042, 0.031, 0.23);
 
   const elbowShape = new THREE.Shape();
   elbowShape.moveTo(-0.022, -0.018);
@@ -1836,41 +1955,12 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
   elbowSliderGeo.center();
   elbowSliderGeo.rotateY(-Math.PI / 2);
 
-  const gloveShape = new THREE.Shape();
-  gloveShape.moveTo(-0.024, -0.022);
-  gloveShape.lineTo(0.024, -0.022);
-  gloveShape.lineTo(0.026, 0.042);
-  gloveShape.lineTo(-0.026, 0.042);
-  gloveShape.closePath();
-  const riderGloveGeo = new THREE.ExtrudeGeometry(gloveShape, {
-    depth: 0.032,
-    bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.010,
-    bevelSegments: 2,
-  });
-  riderGloveGeo.center();
-  riderGloveGeo.rotateX(Math.PI / 2);
+  const riderGloveGeo = createRiderGloveGeometry();
 
-  const riderThighGeo = createTaperedLimbGeometry(0.078, 0.068, 0.052, 0.30);
-  const riderShinGeo = createTaperedLimbGeometry(0.050, 0.046, 0.035, 0.23);
+  const riderThighGeo = createTaperedLimbGeometry(0.078, 0.070, 0.052, 0.30);
+  const riderShinGeo = createTaperedLimbGeometry(0.051, 0.048, 0.035, 0.23);
 
-  const bootShape = new THREE.Shape();
-  bootShape.moveTo(-0.046, 0);
-  bootShape.lineTo(0.095, 0);
-  bootShape.lineTo(0.100, 0.036);
-  bootShape.lineTo(0.014, 0.062);
-  bootShape.lineTo(-0.046, 0.070);
-  bootShape.closePath();
-  const riderBootGeo = new THREE.ExtrudeGeometry(bootShape, {
-    depth: 0.064,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
-    bevelSegments: 2,
-  });
-  riderBootGeo.center();
-  riderBootGeo.rotateY(-Math.PI / 2);
+  const riderBootGeo = createRiderBootGeometry();
 
   const sliderShape = new THREE.Shape();
   sliderShape.moveTo(-0.036, -0.024);
@@ -1946,6 +2036,8 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
     exhaustCanGeo,
     exhaustLowerCanGeo,
     exhaustBoreGeo,
+    exhaustShieldGeo,
+    exhaustCollarGeo,
     standTubeGeo,
     standCrossGeo,
     standWheelGeo,
@@ -1953,6 +2045,8 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
     riderTorsoGeo,
     riderHumpGeo,
     riderShoulderGeo,
+    elbowJointGeo,
+    kneeJointGeo,
     riderHelmetGeo,
     riderChinGeo,
     riderSpoilerGeo,
@@ -2021,6 +2115,8 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
       exhaustCanGeo.dispose();
       exhaustLowerCanGeo.dispose();
       exhaustBoreGeo.dispose();
+      exhaustShieldGeo.dispose();
+      exhaustCollarGeo.dispose();
       standTubeGeo.dispose();
       standCrossGeo.dispose();
       standWheelGeo.dispose();
@@ -2028,6 +2124,8 @@ export function createSharedBikeGeometries(): SharedBikeGeometries {
       riderTorsoGeo.dispose();
       riderHumpGeo.dispose();
       riderShoulderGeo.dispose();
+      elbowJointGeo.dispose();
+      kneeJointGeo.dispose();
       riderHelmetGeo.dispose();
       riderChinGeo.dispose();
       riderSpoilerGeo.dispose();
@@ -2121,17 +2219,17 @@ function applyManufacturerSilhouette(
   rig.forkCoverL.visible = spec.hasForkAeroShroud;
   rig.forkCoverR.visible = spec.hasForkAeroShroud;
 
-  // 4. Aero winglets & downwash lower planes (never negative scale so decals read upright!)
+  // 4. Aero winglets & sleek wingtip endplates aligned cleanly with winglet chord (never blocking side sponsor)
   const endOffsetX =
     team.manufacturer === 'Aprilia'
-      ? 0.49
+      ? 0.435
       : team.manufacturer === 'KTM'
-        ? 0.43
+        ? 0.375
         : team.manufacturer === 'Yamaha'
-          ? 0.41
+          ? 0.370
           : team.manufacturer === 'Honda'
-            ? 0.40
-            : 0.42;
+            ? 0.365
+            : 0.375;
   rig.wEndL.position.x = endOffsetX;
   rig.wEndR.position.x = -endOffsetX;
 
@@ -2161,7 +2259,7 @@ function applyManufacturerSilhouette(
     rig.tailFinR.rotation.z = 0.14;
   }
 
-  // 6. Exhaust system routing & proportions per manufacturer
+  // 6. Exhaust system routing & proportions + perforated shield + titanium heat collar per manufacturer
   const ex = (geos?.byManufacturer[team.manufacturer] ?? null)?.exhaustPlacement;
   if (ex) {
     rig.exhaustPipe.position.set(...ex.pipePos);
@@ -2171,31 +2269,51 @@ function applyManufacturerSilhouette(
     rig.exhaustCan.scale.set(...ex.canScale);
     rig.exhaustBore.position.set(...ex.borePos);
     rig.exhaustBore.rotation.x = ex.canRotX;
-    rig.exhaustLowerCan.position.set(...ex.lowerCanPos);
+    rig.exhaustLowerCan.position.set(ex.lowerCanPos[0], ex.lowerCanPos[1] + 0.02, ex.lowerCanPos[2] - 0.04);
+    rig.exhaustLowerCan.rotation.x = Math.PI / 2 - 0.14;
     rig.exhaustLowerCan.visible = ex.showLowerCan;
+    rig.exhaustCollar.position.set(
+      (ex.pipePos[0] + ex.canPos[0]) * 0.5,
+      (ex.pipePos[1] + ex.canPos[1]) * 0.5,
+      (ex.pipePos[2] + ex.canPos[2]) * 0.5
+    );
+    rig.exhaustCollar.rotation.x = ex.canRotX;
+    rig.exhaustShield.position.set(ex.pipePos[0] - 0.022, 0.315, -0.49);
+    rig.exhaustShield.rotation.x = 0.22;
   } else if (spec.exhaustStyle === 'aprilia_high_sc') {
     rig.exhaustPipe.position.set(-0.145, 0.46, -0.48);
     rig.exhaustCan.position.set(-0.15, 0.59, -0.74);
     rig.exhaustBore.position.set(-0.15, 0.64, -0.88);
-    rig.exhaustLowerCan.position.set(-0.145, 0.255, -0.42);
+    rig.exhaustLowerCan.position.set(-0.145, 0.275, -0.46);
+    rig.exhaustLowerCan.rotation.x = Math.PI / 2 - 0.14;
     rig.exhaustLowerCan.visible = true;
+    rig.exhaustCollar.position.set(-0.148, 0.52, -0.61);
+    rig.exhaustShield.position.set(-0.168, 0.315, -0.49);
   } else if (spec.exhaustStyle === 'yamaha_single_right') {
     rig.exhaustPipe.position.set(-0.155, 0.36, -0.44);
     rig.exhaustCan.position.set(-0.165, 0.42, -0.66);
     rig.exhaustBore.position.set(-0.165, 0.46, -0.80);
     rig.exhaustLowerCan.visible = false;
+    rig.exhaustCollar.position.set(-0.16, 0.39, -0.55);
+    rig.exhaustShield.position.set(-0.178, 0.315, -0.48);
   } else if (spec.exhaustStyle === 'ktm_twin_stacked' || spec.exhaustStyle === 'honda_dual_right') {
     rig.exhaustPipe.position.set(-0.15, 0.40, -0.46);
     rig.exhaustCan.position.set(-0.155, 0.48, -0.70);
     rig.exhaustBore.position.set(-0.155, 0.52, -0.84);
     rig.exhaustLowerCan.position.set(-0.155, 0.31, -0.62);
+    rig.exhaustLowerCan.rotation.x = Math.PI / 2 - 0.14;
     rig.exhaustLowerCan.visible = true;
+    rig.exhaustCollar.position.set(-0.152, 0.44, -0.58);
+    rig.exhaustShield.position.set(-0.174, 0.315, -0.49);
   } else {
     rig.exhaustPipe.position.set(-0.12, 0.46, -0.50);
     rig.exhaustCan.position.set(-0.08, 0.72, -0.78);
     rig.exhaustBore.position.set(-0.08, 0.77, -0.92);
-    rig.exhaustLowerCan.position.set(-0.145, 0.255, -0.42);
+    rig.exhaustLowerCan.position.set(-0.145, 0.275, -0.46);
+    rig.exhaustLowerCan.rotation.x = Math.PI / 2 - 0.14;
     rig.exhaustLowerCan.visible = true;
+    rig.exhaustCollar.position.set(-0.10, 0.59, -0.64);
+    rig.exhaustShield.position.set(-0.166, 0.315, -0.48);
   }
 }
 
@@ -2253,7 +2371,8 @@ export function buildBikeInstance(
   geos: SharedBikeGeometries,
   team: TeamPalette,
   textures: ProceduralTextureBundle,
-  castShadow: boolean
+  castShadow: boolean,
+  isSoftwareGl = false
 ): BikeInstanceRig {
   const mGeo = geos.byManufacturer[team.manufacturer];
 
@@ -2341,6 +2460,11 @@ export function buildBikeInstance(
     roughness: 0.24,
     metalness: 0.90,
   });
+  const exhaustHeatMat = new THREE.MeshStandardMaterial({
+    color: 0xa6845e,
+    roughness: 0.22,
+    metalness: 0.92,
+  });
   const carbonMat = new THREE.MeshStandardMaterial({
     map: textures.carbonMap,
     bumpMap: textures.carbonBumpMap,
@@ -2412,11 +2536,11 @@ export function buildBikeInstance(
   const suitMat = new THREE.MeshStandardMaterial({
     map: suitMap,
     bumpMap: textures.suitBumpMap,
-    bumpScale: 0.012,
+    bumpScale: 0.014,
     aoMap: textures.suitAoMap,
-    aoMapIntensity: 0.55,
+    aoMapIntensity: 0.62,
     color: suitMap ? 0xffffff : new THREE.Color(team.suitHex),
-    roughness: 0.54,
+    roughness: 0.48,
     metalness: 0.05,
   });
   const helmetMat = new THREE.MeshPhysicalMaterial({
@@ -2429,14 +2553,28 @@ export function buildBikeInstance(
     envMapIntensity: 1.35,
   });
   const visorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x080f1e,
-    roughness: 0.03,
-    metalness: 0.90,
+    color: 0x050914,
+    roughness: 0.025,
+    metalness: 0.92,
     clearcoat: 1.0,
     clearcoatRoughness: 0.02,
-    iridescence: 0.72,
-    iridescenceIOR: 1.35,
-    envMapIntensity: 1.65,
+    iridescence: 0.78,
+    iridescenceIOR: 1.38,
+    envMapIntensity: 1.75,
+  });
+  const windscreenMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe6f0fa,
+    roughness: 0.04,
+    metalness: 0.0,
+    transparent: true,
+    opacity: isSoftwareGl ? 0.34 : 0.22,
+    transmission: isSoftwareGl ? 0 : 0.78,
+    ior: 1.52,
+    thickness: 0.012,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 1.5,
+    depthWrite: false,
   });
   const gloveMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(team.gloveHex),
@@ -2554,11 +2692,11 @@ export function buildBikeInstance(
   ductR.position.set(-0.104, 0.315, 0.655);
 
   const forkCoverL = new THREE.Mesh(geos.forkCoverGeo, carbonMat);
-  forkCoverL.position.set(0.095, 0.34, 0.72);
-  forkCoverL.rotation.x = -0.32;
+  forkCoverL.position.set(0.098, 0.322, 0.72);
+  forkCoverL.rotation.x = -0.14;
   const forkCoverR = new THREE.Mesh(geos.forkCoverGeo, carbonMat);
-  forkCoverR.position.set(-0.095, 0.34, 0.72);
-  forkCoverR.rotation.x = -0.32;
+  forkCoverR.position.set(-0.098, 0.322, 0.72);
+  forkCoverR.rotation.x = -0.14;
   frontSuspensionGroup.add(
     frontFender,
     calL,
@@ -2625,18 +2763,18 @@ export function buildBikeInstance(
   pegR.position.set(-0.182, 0.425, -0.18);
 
   const radiator = new THREE.Mesh(geos.radiatorGeo, radiatorMat);
-  radiator.position.set(0, 0.49, 0.48);
-  radiator.rotation.x = -0.38;
+  radiator.position.set(0, 0.425, 0.425);
+  radiator.rotation.x = -0.18;
 
   const bellyPan = new THREE.Mesh(geos.bellyPanGeo, fairingMat);
   bellyPan.castShadow = castShadow;
   const subframe = new THREE.Mesh(geos.subframeGeo, carbonMat);
   const sidepodL = new THREE.Mesh(mGeo.sidepodGeo, carbonMat);
-  sidepodL.position.set(0.188, 0.39, 0.30);
-  sidepodL.rotation.z = -0.18;
+  sidepodL.position.set(0.184, 0.355, 0.30);
+  sidepodL.rotation.z = -0.16;
   const sidepodR = new THREE.Mesh(mGeo.sidepodGeo, carbonMat);
-  sidepodR.position.set(-0.188, 0.39, 0.30);
-  sidepodR.rotation.z = 0.18;
+  sidepodR.position.set(-0.184, 0.355, 0.30);
+  sidepodR.rotation.z = 0.16;
 
   leanPivot.add(swingL, swingR, frameL, frameR, engine, bellyPan, subframe, sidepodL, sidepodR);
   detailGroup.add(
@@ -2749,35 +2887,35 @@ export function buildBikeInstance(
   tftDash.rotation.set(-0.62, Math.PI, 0);
   detailGroup.add(tripleClamp, stemNut, dashCowl, tftDash);
 
-  // Sculpted Fairing + Ram-Air Intake + Bi-Plane Winglets & Endplates (both sides read upright!)
+  // Sculpted Fairing + Recessed Ram-Air Intake + Sleek Swept Winglets & Contoured Endplates
   const fairing = new THREE.Mesh(mGeo.fairingGeo, fairingMat);
   fairing.castShadow = castShadow;
   const airIntake = new THREE.Mesh(mGeo.airIntakeGeo, darkBoreMat);
-  airIntake.position.set(0, 0.70, 0.978);
+  airIntake.position.set(0, 0.622, 0.918);
 
   const wTopL = new THREE.Mesh(mGeo.wingletTopGeoL, fairingMat);
-  wTopL.position.set(0.135, 0.73, 0.73);
-  wTopL.rotation.z = -0.17;
+  wTopL.position.set(0.125, 0.692, 0.79);
+  wTopL.rotation.z = -0.16;
   const wTopR = new THREE.Mesh(mGeo.wingletTopGeoR, fairingMat);
-  wTopR.position.set(-0.135, 0.73, 0.73);
-  wTopR.rotation.z = 0.17;
+  wTopR.position.set(-0.125, 0.692, 0.79);
+  wTopR.rotation.z = 0.16;
 
   const wEndL = new THREE.Mesh(mGeo.wingletEndplateGeo, fairingMat);
-  wEndL.position.set(0.42, 0.67, 0.635);
+  wEndL.position.set(0.375, 0.635, 0.712);
   const wEndR = new THREE.Mesh(mGeo.wingletEndplateGeo, fairingMat);
-  wEndR.position.set(-0.42, 0.67, 0.635);
+  wEndR.position.set(-0.375, 0.635, 0.712);
 
   const wLowL = new THREE.Mesh(mGeo.wingletLowGeoL, carbonMat);
-  wLowL.position.set(0.155, 0.59, 0.64);
-  wLowL.rotation.z = -0.11;
+  wLowL.position.set(0.145, 0.568, 0.72);
+  wLowL.rotation.z = -0.10;
   const wLowR = new THREE.Mesh(mGeo.wingletLowGeoR, carbonMat);
-  wLowR.position.set(-0.155, 0.59, 0.64);
-  wLowR.rotation.z = 0.11;
+  wLowR.position.set(-0.145, 0.568, 0.72);
+  wLowR.rotation.z = 0.10;
 
   leanPivot.add(fairing, airIntake, wTopL, wTopR, wEndL, wEndR, wLowL, wLowR);
 
-  // Smoked Bubble Windscreen
-  const windscreen = new THREE.Mesh(mGeo.windscreenGeo, visorMat);
+  // Optical Polycarbonate Bubble Windscreen (cockpit TFT dash & triple clamp stay visible through it)
+  const windscreen = new THREE.Mesh(mGeo.windscreenGeo, windscreenMat);
   leanPivot.add(windscreen);
 
   // Contoured Fuel Tank + Flush CNC Fuel Cap + Alcantara Saddle + Aero Tail Cowl + Fins + LED Rain Light
@@ -2808,16 +2946,22 @@ export function buildBikeInstance(
   leanPivot.add(tank, seat, tail, tailCap, tailLed);
   detailGroup.add(fuelCapRing, fuelCapInner, tailFinL, tailFinR);
 
-  // Titanium & Carbon Exhaust System
+  // Titanium & Carbon Exhaust System + Heat-Tinted Weld Collar + Perforated Heel/Collector Shield
   const exhaustPipe = new THREE.Mesh(geos.exhaustPipeGeo, titaniumMat);
   exhaustPipe.position.set(-0.145, 0.44, -0.48);
   const exhaustCan = new THREE.Mesh(geos.exhaustCanGeo, carbonMat);
   exhaustCan.position.set(-0.15, 0.56, -0.72);
   const exhaustLowerCan = new THREE.Mesh(geos.exhaustLowerCanGeo, titaniumMat);
-  exhaustLowerCan.position.set(-0.145, 0.255, -0.42);
+  exhaustLowerCan.position.set(-0.145, 0.275, -0.46);
+  exhaustLowerCan.rotation.x = Math.PI / 2 - 0.14;
   const exhaustBore = new THREE.Mesh(geos.exhaustBoreGeo, darkBoreMat);
   exhaustBore.position.set(-0.15, 0.61, -0.86);
-  leanPivot.add(exhaustPipe, exhaustCan, exhaustLowerCan, exhaustBore);
+  const exhaustCollar = new THREE.Mesh(geos.exhaustCollarGeo, exhaustHeatMat);
+  exhaustCollar.position.set(-0.148, 0.50, -0.60);
+  const exhaustShield = new THREE.Mesh(geos.exhaustShieldGeo, fairingMat);
+  exhaustShield.position.set(-0.168, 0.315, -0.49);
+  leanPivot.add(exhaustPipe, exhaustCan, exhaustLowerCan, exhaustBore, exhaustCollar);
+  detailGroup.add(exhaustShield);
 
   // === REALISTIC ARTICULATED MOTOGP HUMAN RIDER ===
   const riderHangPivot = new THREE.Group();
@@ -2834,51 +2978,58 @@ export function buildBikeInstance(
   const torso = new THREE.Mesh(geos.riderTorsoGeo, suitMat);
   torso.castShadow = castShadow;
 
-  const hump = new THREE.Mesh(geos.riderHumpGeo, stripeMat);
-  hump.position.set(0, 0.12, 0.02);
+  const hump = new THREE.Mesh(geos.riderHumpGeo, suitMat);
+  hump.position.set(0, 0.088, 0.02);
   hump.castShadow = castShadow;
 
-  const shL = new THREE.Mesh(geos.riderShoulderGeo, accentMat);
-  shL.position.set(0.152, 0.045, 0.41);
-  const shR = new THREE.Mesh(geos.riderShoulderGeo, accentMat);
-  shR.position.set(-0.152, 0.045, 0.41);
+  const shL = new THREE.Mesh(geos.riderShoulderGeo, suitMat);
+  shL.position.set(0.152, 0.036, 0.382);
+  shL.rotation.set(0.16, -0.32, 0.22);
+  const shR = new THREE.Mesh(geos.riderShoulderGeo, suitMat);
+  shR.position.set(-0.152, 0.036, 0.382);
+  shR.rotation.set(0.16, 0.32, -0.22);
 
   torsoPivot.add(torso, hump, shL, shR);
   riderHangPivot.add(pelvis, torsoPivot);
 
   const helmetGroup = new THREE.Group();
-  helmetGroup.position.set(0, 1.15, 0.22);
+  helmetGroup.position.set(0, 1.132, 0.195);
+  helmetGroup.rotation.x = 0.12;
 
   const helmet = new THREE.Mesh(geos.riderHelmetGeo, helmetMat);
   helmet.castShadow = castShadow;
   const chin = new THREE.Mesh(geos.riderChinGeo, accentMat);
-  chin.position.set(0, -0.052, 0.105);
-  const spoiler = new THREE.Mesh(geos.riderSpoilerGeo, stripeMat);
-  spoiler.position.set(0, 0.068, -0.14);
+  chin.position.set(0, -0.048, 0.098);
+  const spoiler = new THREE.Mesh(geos.riderSpoilerGeo, accentMat);
+  spoiler.position.set(0, 0.060, -0.132);
   const visor = new THREE.Mesh(geos.riderVisorGeo, visorMat);
-  visor.position.set(0, -0.008, 0.015);
+  visor.position.set(0, -0.008, 0.014);
   helmetGroup.add(helmet, chin, spoiler, visor);
   riderHangPivot.add(helmetGroup);
 
   const buildArm = (side: 1 | -1): THREE.Group => {
     const armPivot = new THREE.Group();
-    armPivot.position.set(side * 0.155, 1.09, 0.10);
+    armPivot.position.set(side * 0.152, 1.074, 0.072);
 
     const upperArm = new THREE.Mesh(geos.riderUpperArmGeo, suitMat);
-    upperArm.rotation.set(-0.58, 0, side * 0.24);
+    upperArm.rotation.set(-0.56, 0, side * 0.22);
     upperArm.castShadow = castShadow;
 
-    const forearm = new THREE.Mesh(geos.riderForearmGeo, accentMat);
-    forearm.position.set(side * 0.059, -0.195, 0.14);
-    forearm.rotation.set(-1.26, 0, -side * 0.06);
+    const elbowJoint = new THREE.Mesh(geos.elbowJointGeo, suitMat);
+    elbowJoint.position.set(side * 0.056, -0.194, 0.134);
 
-    const elbowPad = new THREE.Mesh(geos.elbowSliderGeo, stripeMat);
-    elbowPad.position.set(side * 0.078, -0.195, 0.115);
+    const forearm = new THREE.Mesh(geos.riderForearmGeo, suitMat);
+    forearm.position.set(side * 0.057, -0.195, 0.138);
+    forearm.rotation.set(-1.24, 0, -side * 0.05);
+
+    const elbowPad = new THREE.Mesh(geos.elbowSliderGeo, accentMat);
+    elbowPad.position.set(side * 0.076, -0.195, 0.114);
 
     const glove = new THREE.Mesh(geos.riderGloveGeo, gloveMat);
-    glove.position.set(side * 0.070, -0.245, 0.295);
+    glove.position.set(side * 0.068, -0.228, 0.312);
+    glove.rotation.y = side * 0.18;
 
-    armPivot.add(upperArm, forearm, elbowPad, glove);
+    armPivot.add(upperArm, elbowJoint, forearm, elbowPad, glove);
     return armPivot;
   };
 
@@ -2897,6 +3048,8 @@ export function buildBikeInstance(
     const kneeGroup = new THREE.Group();
     kneeGroup.position.set(side * 0.025, -0.112, 0.275);
 
+    const kneeJoint = new THREE.Mesh(geos.kneeJointGeo, suitMat);
+
     const shin = new THREE.Mesh(geos.riderShinGeo, accentMat);
     shin.rotation.set(0.84, 0, -side * 0.05);
     shin.castShadow = castShadow;
@@ -2905,10 +3058,10 @@ export function buildBikeInstance(
     slider.position.set(side * 0.040, -0.012, 0.02);
 
     const boot = new THREE.Mesh(geos.riderBootGeo, bootMat);
-    boot.position.set(-side * 0.008, -0.155, -0.175);
-    boot.rotation.x = 0.22;
+    boot.position.set(-side * 0.008, -0.158, -0.172);
+    boot.rotation.x = 0.24;
 
-    kneeGroup.add(shin, slider, boot);
+    kneeGroup.add(kneeJoint, shin, slider, boot);
     legPivot.add(thigh, kneeGroup);
     return legPivot;
   };
@@ -2963,6 +3116,8 @@ export function buildBikeInstance(
     exhaustCan,
     exhaustLowerCan,
     exhaustBore,
+    exhaustShield,
+    exhaustCollar,
     fairingMat,
     accentMat,
     stripeMat,

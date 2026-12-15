@@ -11,6 +11,9 @@ import {
   COUNTDOWN_SEC,
   FINISH_HOLD_SEC,
   createRaceEngine,
+  parseLaunchParams,
+  seedAutostartGrid,
+  setPreferredLivery,
   startRace,
   applyGiftToRace,
   stepRaceEngine,
@@ -19,11 +22,13 @@ import {
   stopReplay,
   setReplayScrub,
   toggleReplayPause,
+  computeMotoGPRacingLineOffset,
 } from './raceEngine';
 import * as THREE from 'three';
-import { computeMotoGPTelemetryRpm } from '../audio/raceAudio';
+import { buildV4ExhaustWaveformCoeffs, computeMotoGPTelemetryRpm } from '../audio/raceAudio';
 import { MANUFACTURER_SPECS, MOTOGP_ROSTER_2026, type TeamId2026 } from '../data/motogpAssetsDb';
 import { LIVERY_ATLAS, type AtlasRect } from '../three/textures';
+import { createSharedBikeGeometries } from '../three/bikeModel';
 import {
   AUTO_CAM_SEQUENCE,
   CAMERA_MODES,
@@ -31,6 +36,19 @@ import {
   extractTrackedObjectSnapshot,
   type CameraMode,
 } from '../three/cameraTracker';
+import {
+  computeSafeBarrierSegments,
+  findFloodlightPlacements,
+  findGrandstandPlacements,
+  findRaceControlTowerPlacement,
+  findSectorBridgePlacements,
+  isBoxFootprintClear,
+  minDistToFullTrack,
+  minDistToFullTrackExcludingLocal,
+  minDistToPitCorridor,
+  planPaddockPlacement,
+  safeLateralOffset,
+} from '../three/circuitClearance';
 
 test('all 10 MotoGP 2026 circuits form continuous non-crossing loops with authentic winding, pit lane & corner curvature', () => {
   assert.equal(ALL_CIRCUIT_IDS.length, 10);
@@ -812,6 +830,202 @@ test('CAMERA_MODES removes Map+PiP, includes Helikopter + new modes, and CameraO
   const settled = tracker.update(snapB, 3, 14.0, 1 / 60, hint, false);
   assert.ok(settled.trackedPos.distanceTo(snapB.worldPos) < 0.05);
 });
+
+test('2026 team palette parity, parseLaunchParams, setPreferredLivery, and shared 3D bike/rider geometry sanity checks', () => {
+  const vr46 = MOTOGP_ROSTER_2026.find((r) => r.liveryId === 'vr46-pertamina-49');
+  assert.ok(vr46);
+  assert.equal(vr46.primaryHex.toLowerCase(), '#e6f500');
+  assert.equal(vr46.secondaryHex.toLowerCase(), '#0b0d12');
+
+  const gresini = MOTOGP_ROSTER_2026.find((r) => r.liveryId === 'gresini-ducati-73');
+  assert.ok(gresini);
+  assert.equal(gresini.primaryHex.toLowerCase(), '#7da7e8');
+  assert.equal(gresini.secondaryHex.toLowerCase(), '#cbd5e1');
+
+  const parsed = parseLaunchParams('?circuit=lusail&team=redbull-ktm-37&cam=7&autostart=1');
+  assert.equal(parsed.circuitId, 'lusail');
+  assert.equal(parsed.liveryId, 'redbull-ktm-37');
+  assert.equal(parsed.cameraMode, 7);
+  assert.equal(parsed.autostart, true);
+
+  const invalid = parseLaunchParams('?circuit=unknown&team=nope&cam=99&autostart=0');
+  assert.equal(invalid.circuitId, undefined);
+  assert.equal(invalid.liveryId, undefined);
+  assert.equal(invalid.cameraMode, undefined);
+  assert.equal(invalid.autostart, false);
+
+  const eng = createRaceEngine('lusail');
+  assert.equal(setPreferredLivery(eng, 'redbull-ktm-37'), true);
+  seedAutostartGrid(eng, 6);
+  assert.equal(eng.riders.length, 6);
+  assert.equal(eng.riders[0].team.liveryId, 'redbull-ktm-37');
+  assert.equal(eng.phase, 'countdown');
+
+  // Verify shared 3D bike & anatomical rider geometries construct cleanly with finite vertex positions
+  const geos = createSharedBikeGeometries();
+  const checkGeo = (label: string, g: THREE.BufferGeometry) => {
+    const pos = g.getAttribute('position');
+    assert.ok(pos && pos.count >= 12, `Expected non-trivial vertices on ${label}`);
+    for (let i = 0; i < pos.count; i++) {
+      assert.ok(
+        Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)),
+        `Non-finite vertex in ${label} at ${i}`
+      );
+    }
+  };
+  for (const [mfr, mSet] of Object.entries(geos.byManufacturer)) {
+    checkGeo(`${mfr}.fairingGeo`, mSet.fairingGeo);
+    checkGeo(`${mfr}.sidepodGeo`, mSet.sidepodGeo);
+    checkGeo(`${mfr}.windscreenGeo`, mSet.windscreenGeo);
+    checkGeo(`${mfr}.tailGeo`, mSet.tailGeo);
+  }
+  checkGeo('riderTorsoGeo', geos.riderTorsoGeo);
+  checkGeo('riderPelvisGeo', geos.riderPelvisGeo);
+  checkGeo('riderShoulderGeo', geos.riderShoulderGeo);
+  checkGeo('riderHelmetGeo', geos.riderHelmetGeo);
+  checkGeo('riderGloveGeo', geos.riderGloveGeo);
+  checkGeo('riderBootGeo', geos.riderBootGeo);
+  checkGeo('exhaustShieldGeo', geos.exhaustShieldGeo);
+  checkGeo('exhaustCollarGeo', geos.exhaustCollarGeo);
+  geos.dispose();
+});
+
+test('all 10 circuits keep grandstands, paddock, towers, bridges, barriers, floodlights, and pit walls clear of track & pit lane', () => {
+  for (const cid of ALL_CIRCUIT_IDS) {
+    const circuit = getPreparedCircuit(cid);
+    const halfW = circuit.def.trackWidth * 0.5;
+    if (cid === 'goiania') {
+      assert.equal(circuit.paddockSide, -1, 'Goiania paddock must sit on exterior (-1), not crowded infield (+1)');
+    }
+
+    // 1. Paddock complex & circuit landmarks
+    const paddock = planPaddockPlacement(circuit);
+    assert.equal(paddock.clear, true, `${cid} paddock complex must clear road & pit lane`);
+    assert.equal(paddock.apronClear, true, `${cid} paddock apron must clear track`);
+    assert.equal(paddock.trucksClear, true, `${cid} paddock trucks must clear track`);
+    assert.equal(paddock.landmarkClear, true, `${cid} paddock landmark must clear track`);
+
+    // 2. Grandstands (every corner/roof overhang clear of ALL 1024 track samples & pit corridor)
+    const stands = findGrandstandPlacements(circuit, paddock);
+    assert.ok(stands.length >= 4, `${cid} expected >= 4 clean grandstands, got ${stands.length}`);
+    for (const st of stands) {
+      const halfStandW = cid === 'sepang' && st.isMain ? 23.2 : 20.4;
+      assert.equal(
+        isBoxFootprintClear(circuit, st.wx, st.wz, st.yaw, 0, 0, halfStandW, 7.4, halfW + 14.5, 8.5, 7, 3),
+        true,
+        `${cid} stand at t=${st.t.toFixed(3)} side=${st.side} intrudes on track or pit corridor`
+      );
+    }
+
+    // 3. Race Control Tower + Pylon
+    const tower = findRaceControlTowerPlacement(circuit);
+    assert.ok(tower !== null, `${cid} must place Race Control Tower safely`);
+    const s0 = sampleTrackAt(circuit, 0);
+    const startAngle = Math.atan2(s0.tx, s0.tz);
+    assert.equal(
+      isBoxFootprintClear(circuit, s0.x, s0.z, startAngle, tower.sideOffset, tower.localZ, 7.2, 7.2, halfW + 12.5, 7.0, 3, 3),
+      true,
+      `${cid} Race Control Tower intrudes on track or pit corridor`
+    );
+    assert.equal(
+      isBoxFootprintClear(circuit, s0.x, s0.z, startAngle, tower.pylonLocalX, tower.pylonLocalZ, 1.2, 1.2, halfW + 11.5, 5.0, 3, 3),
+      true,
+      `${cid} timing pylon intrudes on track or pit corridor`
+    );
+
+    // 4. Sector Bridge Gantry Pillars
+    const bridges = findSectorBridgePlacements(circuit, 3);
+    assert.ok(bridges.length >= 1, `${cid} expected >= 1 clean sector bridge`);
+    for (const b of bridges) {
+      const bs = sampleTrackAt(circuit, b.t);
+      for (const sideSign of [-1, 1] as const) {
+        const px = bs.x + bs.nx * sideSign * (halfW + 5.0);
+        const pz = bs.z + bs.nz * sideSign * (halfW + 5.0);
+        assert.ok(minDistToFullTrack(circuit, px, pz) >= halfW + 3.8, `${cid} bridge pillar near road`);
+        assert.ok(
+          minDistToFullTrackExcludingLocal(circuit, px, pz, b.t, 0.015) >= halfW + 6.0,
+          `${cid} bridge pillar near adjacent loop`
+        );
+        assert.ok(minDistToPitCorridor(circuit, px, pz) >= 5.5, `${cid} bridge pillar blocks pit corridor`);
+      }
+    }
+
+    // 5. Safety Barriers & Catch Fences
+    const barriers = computeSafeBarrierSegments(circuit);
+    assert.ok(barriers.length >= 12, `${cid} expected >= 12 safe barrier segments`);
+    for (const seg of barriers) {
+      for (let k = 0; k <= 6; k++) {
+        const t = ((seg.tStart + (seg.tEnd - seg.tStart) * (k / 6)) % 1 + 1) % 1;
+        const sp = sampleTrackAt(circuit, t);
+        const eff = safeLateralOffset(seg.side * seg.wallDist, sp.curvature);
+        const bx = sp.x + sp.nx * eff;
+        const bz = sp.z + sp.nz * eff;
+        assert.ok(minDistToFullTrack(circuit, bx, bz) >= halfW + 8.5, `${cid} barrier intrudes at t=${t.toFixed(3)}`);
+        assert.ok(minDistToPitCorridor(circuit, bx, bz) >= 5.8, `${cid} barrier blocks pit lane at t=${t.toFixed(3)}`);
+      }
+    }
+
+    // 6. Floodlight Masts
+    const lights = findFloodlightPlacements(circuit, cid === 'lusail', stands, paddock);
+    assert.ok(lights.length >= 5, `${cid} expected >= 5 clean floodlight masts`);
+    for (const fl of lights) {
+      assert.ok(minDistToFullTrack(circuit, fl.wx, fl.wz) >= halfW + 17.0, `${cid} floodlight near road`);
+      assert.ok(minDistToPitCorridor(circuit, fl.wx, fl.wz) >= 10.0, `${cid} floodlight blocks pit corridor`);
+    }
+
+    // 7. Pit Wall Strip & Pit Signs stay outside racing asphalt & kerbs
+    for (let k = 0; k <= 24; k++) {
+      const t = ((0.935 + (1.038 - 0.935) * (k / 24)) % 1 + 1) % 1;
+      const ps = sampleTrackAt(circuit, t);
+      const wx = ps.x + ps.nx * circuit.paddockSide * (halfW + 3.65);
+      const wz = ps.z + ps.nz * circuit.paddockSide * (halfW + 3.65);
+      assert.ok(minDistToFullTrack(circuit, wx, wz) >= halfW + 3.4, `${cid} pit wall intrudes on track at t=${t.toFixed(3)}`);
+    }
+  }
+});
+
+test('computeMotoGPRacingLineOffset traces Out-In-Out apex trajectory across entry, apex, and exit', () => {
+  const maxLane = 4.3;
+
+  // Phase 1 (Out - Braking Entry): straight before sharp right turn (+0.025 curvature ahead) -> swing wide left (< 0)
+  const entryLine = computeMotoGPRacingLineOffset(0.0, 0.002, 0.025, 0.0, maxLane);
+  assert.ok(entryLine < -1.2, `Expected outside left braking entry before right turn, got ${entryLine}`);
+
+  // Phase 2 (In - Corner Apex): inside right turn (+0.025 curvature) -> hug inside right kerb (> 0)
+  const apexLine = computeMotoGPRacingLineOffset(0.025, 0.024, 0.018, 0.018, maxLane);
+  assert.ok(apexLine > 2.2, `Expected inside right apex hugging during right turn, got ${apexLine}`);
+
+  // Phase 3 (Out - Corner Exit): exiting sharp right turn (+0.024 curvature behind) -> drift wide left (< 0)
+  const exitLine = computeMotoGPRacingLineOffset(0.0, 0.001, 0.0, 0.024, maxLane);
+  assert.ok(exitLine < -1.0, `Expected wide left exit drift after right turn, got ${exitLine}`);
+});
+
+test('buildV4ExhaustWaveformCoeffs synthesizes finite asymmetric V4 harmonic spectra per manufacturer', () => {
+  const ducati = buildV4ExhaustWaveformCoeffs('Ducati', 24);
+  const ktm = buildV4ExhaustWaveformCoeffs('KTM', 24);
+  const yamaha = buildV4ExhaustWaveformCoeffs('Yamaha', 24);
+
+  assert.equal(ducati.real.length, 25);
+  assert.equal(ducati.imag.length, 25);
+  assert.equal(ducati.real[0], 0);
+  assert.equal(ducati.imag[0], 0);
+
+  let energyDucati = 0;
+  let diffDucatiKtm = 0;
+  let diffDucatiYamaha = 0;
+  for (let k = 1; k < ducati.real.length; k++) {
+    assert.ok(Number.isFinite(ducati.real[k]) && Number.isFinite(ducati.imag[k]));
+    assert.ok(Math.hypot(ducati.real[k], ducati.imag[k]) <= 1.0);
+    energyDucati += ducati.real[k] * ducati.real[k] + ducati.imag[k] * ducati.imag[k];
+    diffDucatiKtm += Math.abs(ducati.real[k] - ktm.real[k]) + Math.abs(ducati.imag[k] - ktm.imag[k]);
+    diffDucatiYamaha += Math.abs(ducati.real[k] - yamaha.real[k]) + Math.abs(ducati.imag[k] - yamaha.imag[k]);
+  }
+  assert.ok(energyDucati > 0.5, `Expected non-trivial V4 harmonic energy, got ${energyDucati}`);
+  assert.ok(diffDucatiKtm > 0.1, 'Expected Ducati and KTM V4 harmonic profiles to differ');
+  assert.ok(diffDucatiYamaha > 0.1, 'Expected Ducati and Yamaha V4 harmonic profiles to differ');
+});
+
+
 
 
 

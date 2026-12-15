@@ -590,7 +590,7 @@ export const CIRCUIT_REFERENCE_DB: Record<CircuitId, CircuitReferenceRecord> = {
     terrainStyle: 'tropical',
     kerbPalette: ['#16a34a', '#facc15', '#f8fafc'],
     sponsorNames: ['ESTRELLA GALICIA', 'PIRELLI', 'brembo', 'MICHELIN', 'DHL', 'MOTOGP'],
-    paddockSideHint: 1,
+    paddockSideHint: -1,
     pitLane: { entryT: 0.905, exitT: 1.045, lengthM: 410 },
     sectorSplits: [0.30, 0.64],
     elevationProfile: [

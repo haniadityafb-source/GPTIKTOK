@@ -261,7 +261,7 @@ function makeAsphaltAlbedo(): HTMLCanvasElement {
       const fine = hash2D(x * 1.37, y * 1.73);
       const sparkle = fine > 0.96 ? 12 : 0;
 
-      // Two subtle darker rubbered racing grooves + weathered center
+      // Two subtle darker rubbered racing grooves + braking-zone marbling + weathered center
       const grooveLeft = Math.exp(-Math.pow((u - 0.30) / 0.115, 2));
       const grooveRight = Math.exp(-Math.pow((u - 0.70) / 0.115, 2));
       const grooveCenter = Math.exp(-Math.pow((u - 0.50) / 0.22, 2)) * 0.35;
@@ -270,11 +270,11 @@ function makeAsphaltAlbedo(): HTMLCanvasElement {
       // Subtle dark outer edge marbles
       const edgeDark = Math.exp(-Math.pow(u / 0.06, 2)) + Math.exp(-Math.pow((1 - u) / 0.06, 2));
 
-      let base = 41 + macro * 13 + streak * 8 + (fine - 0.5) * 19 + sparkle;
-      base -= rubber * 12;
+      let base = 39 + macro * 13 + streak * 8 + (fine - 0.5) * 18 + sparkle;
+      base -= rubber * 14;
       base -= edgeDark * 8;
 
-      const clamped = Math.max(15, Math.min(84, base));
+      const clamped = Math.max(14, Math.min(80, base));
       const idx = (y * size + x) * 4;
       data[idx] = clamped;
       data[idx + 1] = clamped + 1;
@@ -284,19 +284,20 @@ function makeAsphaltAlbedo(): HTMLCanvasElement {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Subtle longitudinal tire wear & bitumen tar seams
-  ctx.strokeStyle = 'rgba(10, 12, 16, 0.26)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 8; i++) {
-    const sx = 46 + hashFloat(i * 19.3) * 420;
+  // Realistic rubber braking marks, dark longitudinal tire marbling & bitumen tar seams
+  for (let i = 0; i < 16; i++) {
+    const sx = 42 + hashFloat(i * 19.3) * 428;
+    const isSkid = i % 2 === 0;
+    ctx.strokeStyle = isSkid ? 'rgba(8, 10, 14, 0.28)' : 'rgba(14, 17, 22, 0.18)';
+    ctx.lineWidth = isSkid ? 3.5 : 1.5;
     ctx.beginPath();
     ctx.moveTo(sx, 0);
-    ctx.lineTo(sx + (hashFloat(i * 7.1) - 0.5) * 5, size);
+    ctx.lineTo(sx + (hashFloat(i * 7.1) - 0.5) * 6, size);
     ctx.stroke();
   }
 
   // Crisp weathered white track limit lines (zero center dashes)
-  ctx.fillStyle = '#e5e9ef';
+  ctx.fillStyle = '#dde2e9';
   ctx.fillRect(6, 0, 8, size);
   ctx.fillRect(size - 14, 0, 8, size);
 
@@ -866,40 +867,51 @@ function makeBarrierCanvas(): HTMLCanvasElement {
   c.height = 128;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#0f274d';
+  // Realistic desaturated FIM safety barrier (concrete base + navy satin Tecpro panels + scuff weathering)
+  ctx.fillStyle = '#132138';
   ctx.fillRect(0, 0, 1024, 128);
 
-  ctx.fillStyle = '#1e3a8a';
+  ctx.fillStyle = '#1b3154';
   ctx.fillRect(0, 0, 1024, 14);
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, 14, 1024, 5);
-  ctx.fillStyle = '#09152b';
-  ctx.fillRect(0, 112, 1024, 16);
+  ctx.fillStyle = '#ca9e18';
+  ctx.fillRect(0, 14, 1024, 4);
+  ctx.fillStyle = '#2b303a';
+  ctx.fillRect(0, 108, 1024, 20);
 
   for (let i = 0; i < 4; i++) {
     const x0 = i * 256;
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x0 + 2, 20, 252, 90);
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x0 + 1, 19, 254, 88);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 3, 21, 250, 84);
 
     if (i % 2 === 0) {
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = '#d4aa1a';
       ctx.beginPath();
-      ctx.arc(x0 + 46, 65, 18, 0, Math.PI * 2);
+      ctx.arc(x0 + 46, 64, 17, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'italic bold 34px "Chakra Petch", Arial, sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'italic bold 33px "Chakra Petch", Arial, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText('MICHELIN', x0 + 74, 66);
+      ctx.fillText('MICHELIN', x0 + 72, 65);
     } else {
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 30px "Chakra Petch", Arial, sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 29px "Chakra Petch", Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('alpinestars', x0 + 128, 66);
+      ctx.fillText('alpinestars', x0 + 128, 65);
     }
   }
+
+  // Subtle trackside rubber scuff & dust gradients along bottom edge
+  const dirt = ctx.createLinearGradient(0, 86, 0, 128);
+  dirt.addColorStop(0, 'rgba(12,14,18,0)');
+  dirt.addColorStop(1, 'rgba(12,14,18,0.42)');
+  ctx.fillStyle = dirt;
+  ctx.fillRect(0, 86, 1024, 42);
 
   return c;
 }
@@ -1384,23 +1396,36 @@ function makeRadiatorCanvas(): HTMLCanvasElement {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#1e232a';
+  // Recessed honeycomb aluminum MotoGP upper coolant + lower oil-cooler matrix
+  ctx.fillStyle = '#0d1015';
   ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 2;
-  for (let y = 4; y < 256; y += 6) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(256, y);
-    ctx.stroke();
+
+  // Dense aluminum cooling fins
+  for (let y = 2; y < 256; y += 3) {
+    const isOilCooler = y > 176;
+    const tone = isOilCooler ? (y % 6 === 0 ? '#575f6d' : '#252a33') : (y % 6 === 0 ? '#768294' : '#282e38');
+    ctx.fillStyle = tone;
+    ctx.fillRect(6, y, 244, 1.8);
   }
-  ctx.strokeStyle = '#334155';
-  for (let x = 8; x < 256; x += 16) {
+
+  // Vertical honeycomb serpentine waves & welded side end-tanks
+  ctx.strokeStyle = 'rgba(180, 194, 212, 0.38)';
+  ctx.lineWidth = 1.2;
+  for (let x = 14; x < 244; x += 12) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, 256);
     ctx.stroke();
   }
+
+  // Brushed aluminum side core end-tanks & center divider bar (upper water rad / lower oil rad)
+  ctx.fillStyle = '#4b5563';
+  ctx.fillRect(0, 0, 10, 256);
+  ctx.fillRect(246, 0, 10, 256);
+  ctx.fillStyle = '#1f242d';
+  ctx.fillRect(0, 170, 256, 10);
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.45)';
+  ctx.fillRect(0, 171, 256, 2);
   return c;
 }
 
@@ -1781,38 +1806,72 @@ function makePitBuildingCanvas(circuitName: string): HTMLCanvasElement {
     ctx.fillRect(x + 4, 148, 106, 4);
   }
 
-  // Pit garage header concrete beam
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillRect(0, 224, 1024, 40);
+  // Pit garage header fascia beam with authentic 2026 MotoGP team garage bays
+  ctx.fillStyle = '#bfc8d4';
+  ctx.fillRect(0, 224, 1024, 42);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+  ctx.fillRect(0, 260, 1024, 6);
 
-  // 8 MotoGP Pit Garages with ribbed roller shutters & illuminated box numbers
+  const garageTeams = [
+    { label: 'DUCATI', accent: '#dc2626' },
+    { label: 'APRILIA', accent: '#be123c' },
+    { label: 'KTM', accent: '#ea580c' },
+    { label: 'YAMAHA', accent: '#1d4ed8' },
+    { label: 'HONDA', accent: '#b91c1c' },
+    { label: 'VR46', accent: '#ca8a04' },
+    { label: 'GRESINI', accent: '#0284c7' },
+    { label: 'TRACKHOUSE', accent: '#0369a1' },
+  ];
+
+  // 8 MotoGP Team Pit Garages: illuminated open workshop bays + closed shutter bays
   for (let i = 0; i < 8; i++) {
     const x = 18 + i * 126;
-    ctx.fillStyle = '#0b1018';
+    const gTeam = garageTeams[i % garageTeams.length];
+    ctx.fillStyle = '#090d14';
     ctx.fillRect(x, 266, 112, 246);
 
-    // Subtle interior garage depth / open bay on alternating boxes
-    if (i % 3 === 1) {
-      ctx.fillStyle = '#18202c';
-      ctx.fillRect(x + 6, 272, 100, 240);
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
-      ctx.fillRect(x + 14, 282, 84, 14);
-    } else {
-      ctx.fillStyle = '#252d3a';
+    if (i % 2 === 0 || i === 1) {
+      // Illuminated open MotoGP garage interior (overhead LED battens, tool wall, telemetry rack, floor pad)
+      const intGrad = ctx.createLinearGradient(x, 272, x, 512);
+      intGrad.addColorStop(0, '#1e2736');
+      intGrad.addColorStop(0.65, '#131922');
+      intGrad.addColorStop(1, '#29303b');
+      ctx.fillStyle = intGrad;
       ctx.fillRect(x + 4, 270, 104, 242);
-      ctx.fillStyle = '#364152';
+
+      // Overhead garage fluorescent lighting bars
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.fillRect(x + 12, 276, 88, 6);
+      // Team back-wall pit graphic banner & telemetry monitors
+      ctx.fillStyle = gTeam.accent;
+      ctx.fillRect(x + 10, 314, 92, 24);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x + 18, 360, 36, 26);
+      ctx.fillRect(x + 60, 360, 36, 26);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(x + 21, 363, 30, 18);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(x + 63, 363, 30, 18);
+      // Pit workbench / tool cabinet silhouette
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(x + 10, 428, 92, 42);
+    } else {
+      ctx.fillStyle = '#222936';
+      ctx.fillRect(x + 4, 270, 104, 242);
+      ctx.fillStyle = '#323c4d';
       for (let s = 0; s < 8; s++) {
         ctx.fillRect(x + 6, 284 + s * 28, 100, 5);
       }
     }
 
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(x + 34, 230, 44, 28);
+    // Team fascia header plate above bay door
+    ctx.fillStyle = gTeam.accent;
+    ctx.fillRect(x + 4, 228, 104, 30);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 20px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'bold 14px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(i + 1), x + 56, 245);
+    ctx.fillText(gTeam.label, x + 56, 244);
   }
 
   return c;
@@ -1824,25 +1883,28 @@ function makeGrandstandCrowdCanvas(): HTMLCanvasElement {
   c.height = 256;
   const ctx = c.getContext('2d')!;
 
-  // Realistic concrete steps + dark aluminum seat backs
-  ctx.fillStyle = '#262d37';
+  // Realistic weathered concrete tiers + dark aluminum seat backs
+  ctx.fillStyle = '#242a33';
   ctx.fillRect(0, 0, 512, 256);
 
-  const fanColors = ['#94a3b8', '#64748b', '#991b1b', '#ca8a04', '#1e40af', '#334155', '#e2e8f0', '#18181b', '#0f766e'];
+  const fanColors = ['#7f8ea3', '#526075', '#872222', '#9e7417', '#25427d', '#2e3847', '#cbd5e1', '#1a1d24', '#185c57'];
   for (let row = 0; row < 14; row++) {
     const y = 8 + row * 18;
-    ctx.fillStyle = '#171c24';
+    ctx.fillStyle = '#151921';
     ctx.fillRect(0, y + 12, 512, 5);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.fillRect(0, y + 11, 512, 1);
     for (let col = 0; col < 64; col++) {
-      // Concrete aisle stairs every 16 seats
+      // Concrete stairways & metal handrails every 16 seats
       if (col % 16 === 8) {
         ctx.fillStyle = '#475569';
-        ctx.fillRect(col * 8 + 1, y + 4, 6, 12);
+        ctx.fillRect(col * 8 + 1, y + 3, 6, 13);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(col * 8 + 3, y + 2, 1.5, 14);
         continue;
       }
-      // Empty seat back
-      if (hash2D(col * 3.1, row * 7.7) < 0.28) {
-        ctx.fillStyle = '#334155';
+      if (hash2D(col * 3.1, row * 7.7) < 0.30) {
+        ctx.fillStyle = '#2e3744';
         ctx.fillRect(col * 8 + 1, y + 6, 5, 6);
         continue;
       }
@@ -1850,7 +1912,7 @@ function makeGrandstandCrowdCanvas(): HTMLCanvasElement {
       const x = col * 8 + 1;
       ctx.fillStyle = color;
       ctx.fillRect(x, y + 5, 5, 8);
-      ctx.fillStyle = '#d4b48c';
+      ctx.fillStyle = '#c4a680';
       ctx.fillRect(x + 1, y + 2, 3, 3);
     }
   }
@@ -1949,6 +2011,132 @@ function drawMonsterClaw(
   ctx.restore();
 }
 
+function drawRedBullGraphic(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  tilt = 0
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+  ctx.scale(scale, scale);
+
+  // Golden Red Bull sun disc
+  const sunGrad = ctx.createRadialGradient(0, -2, 6, 0, 0, 44);
+  sunGrad.addColorStop(0, '#fef08a');
+  sunGrad.addColorStop(0.7, '#facc15');
+  sunGrad.addColorStop(1, '#eab308');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 42, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Twin charging bulls silhouette facing center
+  const drawBull = (dir: 1 | -1) => {
+    ctx.save();
+    ctx.scale(dir, 1);
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(-6, 4);
+    ctx.quadraticCurveTo(-18, -10, -34, -8);
+    ctx.lineTo(-42, -16);
+    ctx.lineTo(-30, -14);
+    ctx.quadraticCurveTo(-22, -18, -12, -11);
+    ctx.lineTo(-4, -3);
+    ctx.lineTo(-10, 14);
+    ctx.lineTo(-16, 14);
+    ctx.lineTo(-13, 4);
+    ctx.lineTo(-27, 6);
+    ctx.lineTo(-34, 16);
+    ctx.lineTo(-40, 14);
+    ctx.lineTo(-32, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Horns & tail flourish
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-4, -4);
+    ctx.quadraticCurveTo(0, -14, -5, -18);
+    ctx.moveTo(-36, -6);
+    ctx.quadraticCurveTo(-48, -12, -52, -2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawBull(1);
+  drawBull(-1);
+  ctx.restore();
+}
+
+function drawHondaWing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  color = '#f8fafc'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-34, 14);
+  ctx.lineTo(36, 14);
+  ctx.lineTo(28, 6);
+  ctx.lineTo(-22, 6);
+  ctx.closePath();
+  ctx.fill();
+
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    const y0 = 2 - i * 6.5;
+    const xEnd = 30 - i * 5;
+    ctx.moveTo(-26 + i * 2, y0);
+    ctx.lineTo(xEnd, y0 - 7);
+    ctx.lineTo(xEnd - 4, y0 - 2);
+    ctx.lineTo(-22 + i * 2, y0 + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCamoPattern(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  colors: [string, string, string]
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = colors[0];
+  ctx.fillRect(x, y, w, h);
+
+  for (let i = 0; i < 24; i++) {
+    const px0 = x + hashFloat(i * 13.7 + 1) * w;
+    const py0 = y + hashFloat(i * 23.1 + 5) * h;
+    const rw = 26 + hashFloat(i * 7.3) * 58;
+    const rh = 14 + hashFloat(i * 11.9) * 32;
+    ctx.fillStyle = i % 2 === 0 ? colors[1] : colors[2];
+    ctx.beginPath();
+    ctx.moveTo(px0, py0);
+    ctx.lineTo(px0 + rw, py0 - rh * 0.25);
+    ctx.lineTo(px0 + rw * 0.82, py0 + rh);
+    ctx.lineTo(px0 - rw * 0.16, py0 + rh * 0.72);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawShellEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
   ctx.save();
   ctx.translate(cx, cy);
@@ -1975,9 +2163,9 @@ function drawCarbonFairingOverlay(
   ctx.rect(rect.x, rect.y, rect.w, rect.h);
   ctx.clip();
   ctx.globalAlpha = opacity;
-  ctx.fillStyle = '#11141a';
+  ctx.fillStyle = '#101319';
   ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.065)';
   ctx.lineWidth = 2;
   for (let x = rect.x - rect.h; x < rect.x + rect.w + rect.h; x += 12) {
     ctx.beginPath();
@@ -1998,8 +2186,18 @@ function drawFairingTechnicalDetails(
   ctx.rect(rect.x, rect.y, rect.w, rect.h);
   ctx.clip();
 
-  // Panel shutlines & recessed radiator extraction gills
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
+  // Panel shutlines & recessed radiator / downwash aero shadow channels
+  const ductX = isRightSide ? rect.x + rect.w * 0.42 : rect.x + rect.w * 0.24;
+  const ductW = rect.w * 0.34;
+  const ductGrad = ctx.createLinearGradient(ductX, rect.y + rect.h * 0.25, ductX + ductW, rect.y + rect.h * 0.72);
+  ductGrad.addColorStop(0.0, 'rgba(0,0,0,0.0)');
+  ductGrad.addColorStop(0.35, 'rgba(0,0,0,0.28)');
+  ductGrad.addColorStop(0.65, 'rgba(0,0,0,0.12)');
+  ductGrad.addColorStop(1.0, 'rgba(255,255,255,0.06)');
+  ctx.fillStyle = ductGrad;
+  ctx.fillRect(ductX, rect.y + rect.h * 0.24, ductW, rect.h * 0.50);
+
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
   ctx.lineWidth = 2;
   const seam1 = isRightSide ? rect.x + rect.w * 0.68 : rect.x + rect.w * 0.32;
   const seam2 = isRightSide ? rect.x + rect.w * 0.36 : rect.x + rect.w * 0.64;
@@ -2010,8 +2208,8 @@ function drawFairingTechnicalDetails(
   ctx.lineTo(seam2 + (isRightSide ? 14 : -14), rect.y + rect.h);
   ctx.stroke();
 
-  // Subtle gill slots
-  ctx.fillStyle = 'rgba(5, 7, 10, 0.85)';
+  // Subtle recessed gill extraction louvers
+  ctx.fillStyle = 'rgba(5, 7, 10, 0.88)';
   const gillStart = isRightSide ? rect.x + rect.w * 0.44 : rect.x + rect.w * 0.34;
   for (let g = 0; g < 3; g++) {
     ctx.fillRect(gillStart + g * 24, rect.y + rect.h * 0.68, 12, 34);
@@ -2047,14 +2245,6 @@ function drawSideFairingZone(
   ctx.fillStyle = team.primaryHex;
   ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
 
-  // Subtle sculpted upper highlight & lower shadow
-  const shade = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
-  shade.addColorStop(0.0, 'rgba(255,255,255,0.12)');
-  shade.addColorStop(0.45, 'rgba(255,255,255,0.0)');
-  shade.addColorStop(1.0, 'rgba(0,0,0,0.34)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-
   // Helper to mirror graphic shapes cleanly while keeping typography 100% upright Left-to-Right!
   const px = (normFromFront: number): number =>
     isRightSide
@@ -2071,7 +2261,7 @@ function drawSideFairingZone(
   );
 
   if (team.pattern === 'ducati') {
-    // Ducati Lenovo Centenario: Rosso Corsa + carbon rear/lower cutaway + twin white speed stripes + GIVI / Lenovo / NetApp / Monster
+    // Ducati Lenovo Centenary 2026: Glossy Rosso Corsa + dual white stripes + Lenovo + NetApp + GIVI + Shell + Monster
     ctx.fillStyle = '#12141a';
     ctx.beginPath();
     ctx.moveTo(px(0.42), py(0.58));
@@ -2081,33 +2271,35 @@ function drawSideFairingZone(
     ctx.closePath();
     ctx.fill();
 
-    // Centenario twin white fairing stripes
+    // Dual white Centenario racing stripes sweeping down fairing shoulder
     ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.moveTo(px(0.06), py(0.24));
-    ctx.lineTo(px(0.92), py(0.14));
-    ctx.lineTo(px(0.92), py(0.18));
-    ctx.lineTo(px(0.06), py(0.29));
-    ctx.closePath();
-    ctx.fill();
+    for (const [yA, yB, yC, yD] of [
+      [0.20, 0.11, 0.145, 0.24],
+      [0.265, 0.175, 0.205, 0.30],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(px(0.04), py(yA));
+      ctx.lineTo(px(0.94), py(yB));
+      ctx.lineTo(px(0.94), py(yC));
+      ctx.lineTo(px(0.04), py(yD));
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    // Upper DUCATI badge
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 17px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('DUCATI', px(0.32), py(0.17));
+    ctx.fillText('DUCATI', px(0.28), py(0.11));
 
-    // GIVI red/white upper fairing flash
-    ctx.fillStyle = '#b91c1c';
-    ctx.fillRect(Math.min(px(0.26), px(0.56)), py(0.24), Math.abs(px(0.56) - px(0.26)), 26);
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(Math.min(px(0.26), px(0.54)), py(0.29), Math.abs(px(0.54) - px(0.26)), 24);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'italic bold 22px "Chakra Petch", Arial, sans-serif';
-    ctx.fillText(team.sponsors.upperFairing, px(0.41), py(0.28));
+    ctx.font = 'italic bold 20px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText(team.sponsors.upperFairing, px(0.40), py(0.325));
 
-    // Main Lenovo + NetApp block (100% upright on both Left & Right sides!)
     ctx.save();
-    ctx.translate(px(0.50), py(0.51));
+    ctx.translate(px(0.50), py(0.53));
     ctx.rotate(tilt);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 54px "Chakra Petch", Arial, sans-serif';
@@ -2119,148 +2311,174 @@ function drawSideFairingZone(
     ctx.fillText(team.sponsors.sideSubSponsor, 4, 42);
     ctx.restore();
 
-    // Lower belly Monster claw + Shell + EXO
-    drawMonsterClaw(ctx, px(0.68), py(0.88), 0.68);
+    drawMonsterClaw(ctx, px(0.70), py(0.88), 0.68);
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 16px "Chakra Petch", Arial, sans-serif';
     ctx.fillText('MONSTER', px(0.50), py(0.89));
-    ctx.fillStyle = '#fca5a5';
-    ctx.font = 'italic bold 16px "Chakra Petch", Arial, sans-serif';
-    ctx.fillText('EXO', px(0.16), py(0.84));
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 14px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('CARRERA', px(0.18), py(0.68));
+    drawShellEmblem(ctx, px(0.15), py(0.87), 15);
   } else if (team.pattern === 'aprilia') {
-    // Aprilia RS-GP: stealth matte carbon + red/purple flash + diagonal white-to-red "aprilia" + sterilgarda + Castrol
+    // Aprilia RS-GP26: Matte carbon black + bold red & purple flashes + diagonal white-to-red "aprilia" + sterilgarda + CAME + Castrol + FES
     drawCarbonFairingOverlay(ctx, rect, 0.96);
 
     ctx.fillStyle = '#e11d1e';
     ctx.beginPath();
-    ctx.moveTo(px(0.04), py(0.22));
-    ctx.lineTo(px(0.46), py(0.15));
-    ctx.lineTo(px(0.82), py(0.32));
+    ctx.moveTo(px(0.03), py(0.20));
+    ctx.lineTo(px(0.46), py(0.14));
+    ctx.lineTo(px(0.84), py(0.30));
     ctx.lineTo(px(0.52), py(0.38));
-    ctx.lineTo(px(0.04), py(0.44));
+    ctx.lineTo(px(0.03), py(0.42));
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = team.stripeHex;
     ctx.beginPath();
-    ctx.moveTo(px(0.16), py(0.17));
-    ctx.lineTo(px(0.94), py(0.13));
-    ctx.lineTo(px(0.94), py(0.18));
-    ctx.lineTo(px(0.20), py(0.22));
+    ctx.moveTo(px(0.14), py(0.15));
+    ctx.lineTo(px(0.95), py(0.11));
+    ctx.lineTo(px(0.95), py(0.17));
+    ctx.lineTo(px(0.18), py(0.21));
     ctx.closePath();
     ctx.fill();
 
     ctx.save();
-    ctx.translate(px(0.52), py(0.54));
-    ctx.rotate(tilt * 1.4);
-    const aprGrad = ctx.createLinearGradient(-120, 0, 120, 0);
+    ctx.translate(px(0.52), py(0.53));
+    ctx.rotate(tilt * 1.45);
+    const aprGrad = ctx.createLinearGradient(-130, 0, 130, 0);
     aprGrad.addColorStop(0.0, '#f8fafc');
-    aprGrad.addColorStop(0.56, '#f8fafc');
-    aprGrad.addColorStop(0.62, '#ef4444');
+    aprGrad.addColorStop(0.54, '#f8fafc');
+    aprGrad.addColorStop(0.60, '#ef4444');
     aprGrad.addColorStop(1.0, '#dc2626');
     ctx.fillStyle = aprGrad;
-    ctx.font = 'italic bold 86px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'italic bold 88px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('aprilia', 0, 0);
     ctx.restore();
 
+    // Sterilgarda curved pill badge
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'italic bold 20px "Chakra Petch", Arial, sans-serif';
+    ctx.beginPath();
+    ctx.roundRect(Math.min(px(0.14), px(0.40)), py(0.25), Math.abs(px(0.40) - px(0.14)), 28, 6);
+    ctx.fill();
+    ctx.fillStyle = '#1e3a8a';
+    ctx.font = 'italic bold 19px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(team.sponsors.sideSubSponsor, px(0.26), py(0.32));
+    ctx.fillText(team.sponsors.sideSubSponsor, px(0.27), py(0.305));
 
+    // Lower fairing CAME / Castrol / FES sponsor strip
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 17px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('CAME', px(0.30), py(0.75));
     ctx.fillStyle = '#15803d';
-    ctx.fillRect(Math.min(px(0.30), px(0.66)), py(0.83), Math.abs(px(0.66) - px(0.30)), 8);
+    ctx.fillRect(Math.min(px(0.26), px(0.66)), py(0.83), Math.abs(px(0.66) - px(0.26)), 7);
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 24px "Chakra Petch", Arial, sans-serif';
-    ctx.fillText(team.sponsors.bellyPan, px(0.48), py(0.91));
+    ctx.fillText(team.sponsors.bellyPan, px(0.46), py(0.91));
+    ctx.font = 'bold 18px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('FES', px(0.68), py(0.91));
   } else if (team.pattern === 'monster') {
-    // Monster Energy Yamaha: Yamaha Blue upper wedge + carbon lower + 3 green claw slashes
-    drawCarbonFairingOverlay(
-      ctx,
-      { x: rect.x, y: Math.round(py(0.24)), w: rect.w, h: Math.round(rect.h * 0.76) },
-      0.95
-    );
+    // Monster Energy Yamaha 2026 (V4): Deep Yamaha blue + matte black camo pattern + neon green Monster claws + ENEOS + YAMALUBE
+    drawCamoPattern(ctx, rect.x, rect.y, rect.w, rect.h, ['#090c12', '#171c26', '#222a38']);
     ctx.fillStyle = team.primaryHex;
     ctx.beginPath();
     ctx.moveTo(px(0.0), py(0.0));
-    ctx.lineTo(px(0.68), py(0.0));
-    ctx.lineTo(px(0.42), py(0.52));
-    ctx.lineTo(px(0.0), py(0.52));
+    ctx.lineTo(px(0.72), py(0.0));
+    ctx.lineTo(px(0.44), py(0.48));
+    ctx.lineTo(px(0.0), py(0.48));
     ctx.closePath();
     ctx.fill();
 
-    drawMonsterClaw(ctx, px(0.56), py(0.48), 1.35);
+    // Subtle geometric blue camo shards blending into matte black
+    ctx.fillStyle = '#1d4ed8';
+    ctx.beginPath();
+    ctx.moveTo(px(0.56), py(0.14));
+    ctx.lineTo(px(0.76), py(0.06));
+    ctx.lineTo(px(0.68), py(0.28));
+    ctx.closePath();
+    ctx.fill();
+
+    drawMonsterClaw(ctx, px(0.56), py(0.47), 1.38);
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 30px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'bold 28px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('MONSTER', px(0.56), py(0.69));
+    ctx.fillText('MONSTER', px(0.56), py(0.68));
+    ctx.fillStyle = '#22c55e';
+    ctx.font = 'bold 16px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('YAMALUBE', px(0.23), py(0.26));
     ctx.fillStyle = '#ef4444';
-    ctx.font = 'bold 20px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'bold 21px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.bellyPan, px(0.48), py(0.90));
   } else if (team.pattern === 'redbull' || team.pattern === 'tech3') {
-    // Red Bull KTM / Tech3: Navy & bright KTM orange + yellow sun disc + bull + MOTOREX
+    // Red Bull KTM Factory / Tech3: Deep matte navy & vibrant KTM orange + Red Bull twin-bull sun + WP + MOTOREX
     ctx.fillStyle = team.secondaryHex;
     ctx.beginPath();
     ctx.moveTo(px(0.0), py(0.0));
-    ctx.lineTo(px(0.52), py(0.0));
-    ctx.lineTo(px(0.28), py(0.46));
+    ctx.lineTo(px(0.56), py(0.0));
+    ctx.lineTo(px(0.30), py(0.46));
     ctx.lineTo(px(0.0), py(0.46));
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath();
-    ctx.arc(px(0.54), py(0.46), 44, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.ellipse(px(0.51), py(0.46), 34, 14, tilt, 0, Math.PI * 2);
-    ctx.fill();
+    drawRedBullGraphic(ctx, px(0.56), py(0.46), 1.05, tilt);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'italic bold 42px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'italic bold 40px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Red Bull', px(0.52), py(0.68));
-    ctx.fillStyle = '#ff5a00';
-    ctx.font = 'bold 24px "Chakra Petch", Arial, sans-serif';
-    ctx.fillText('KTM', px(0.26), py(0.24));
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 18px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('Red Bull', px(0.54), py(0.68));
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('KTM', px(0.24), py(0.22));
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 17px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('WP', px(0.20), py(0.58));
+    ctx.fillStyle = '#22c55e';
+    ctx.font = 'bold 20px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.bellyPan, px(0.48), py(0.90));
   } else if (team.pattern === 'hrc' || team.pattern === 'castrol') {
-    // Honda HRC Castrol / LCR: Tricolor bands + Castrol / Pro Honda + HONDA
-    ctx.fillStyle = team.secondaryHex;
+    // Honda HRC Castrol 2026: Red/white/blue HRC tricolor + Castrol green & red lower fairing + Honda Wing
+    ctx.fillStyle = '#1d4ed8';
     ctx.beginPath();
-    ctx.moveTo(px(0.0), py(0.32));
-    ctx.lineTo(px(1.0), py(0.18));
-    ctx.lineTo(px(1.0), py(0.62));
+    ctx.moveTo(px(0.0), py(0.0));
+    ctx.lineTo(px(0.44), py(0.0));
+    ctx.lineTo(px(0.28), py(0.36));
+    ctx.lineTo(px(0.0), py(0.36));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(px(0.0), py(0.34));
+    ctx.lineTo(px(1.0), py(0.20));
+    ctx.lineTo(px(1.0), py(0.64));
     ctx.lineTo(px(0.0), py(0.68));
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = team.stripeHex;
+    ctx.fillStyle = '#15803d';
     ctx.beginPath();
     ctx.moveTo(px(0.0), py(0.64));
-    ctx.lineTo(px(1.0), py(0.52));
+    ctx.lineTo(px(1.0), py(0.54));
     ctx.lineTo(px(1.0), py(0.80));
     ctx.lineTo(px(0.0), py(0.80));
     ctx.closePath();
     ctx.fill();
 
+    drawHondaWing(ctx, px(0.54), py(0.28), 0.92, '#dc2626');
+
     ctx.save();
-    ctx.translate(px(0.52), py(0.48));
+    ctx.translate(px(0.52), py(0.50));
     ctx.rotate(tilt);
     ctx.fillStyle = team.sponsorText === 'Pro Honda' ? '#1d4ed8' : '#15803d';
-    ctx.font = 'italic bold 52px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'italic bold 50px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(team.sponsors.sideFairing, 0, 0);
     ctx.fillStyle = '#dc2626';
-    ctx.font = 'bold 22px "Chakra Petch", Arial, sans-serif';
-    ctx.fillText('HONDA', 0, -40);
+    ctx.font = 'bold 20px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText('HONDA HRC', 0, -34);
     ctx.restore();
 
     ctx.fillStyle = '#f8fafc';
@@ -2268,34 +2486,131 @@ function drawSideFairingZone(
     ctx.textAlign = 'center';
     ctx.fillText(team.sponsors.bellyPan, px(0.48), py(0.90));
   } else if (team.pattern === 'vr46') {
-    ctx.fillStyle = team.secondaryHex;
+    // Pertamina Enduro VR46 2026 ('Blackandlight'): Fluo neon yellow front/upper -> pitch-black lower & rear
+    ctx.fillStyle = '#090b10';
     ctx.beginPath();
-    ctx.moveTo(px(0.0), py(0.44));
-    ctx.lineTo(px(1.0), py(0.28));
-    ctx.lineTo(px(1.0), py(0.80));
-    ctx.lineTo(px(0.0), py(0.80));
+    ctx.moveTo(px(0.0), py(0.56));
+    ctx.lineTo(px(0.46), py(0.36));
+    ctx.lineTo(px(1.0), py(0.14));
+    ctx.lineTo(px(1.0), py(0.82));
+    ctx.lineTo(px(0.0), py(0.82));
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#e11d48';
-    ctx.fillRect(rect.x, py(0.56), rect.w, 12);
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(rect.x, py(0.60), rect.w, 8);
+    ctx.fillStyle = team.stripeHex;
+    ctx.beginPath();
+    ctx.moveTo(px(0.0), py(0.54));
+    ctx.lineTo(px(1.0), py(0.12));
+    ctx.lineTo(px(1.0), py(0.165));
+    ctx.lineTo(px(0.0), py(0.585));
+    ctx.closePath();
+    ctx.fill();
 
     ctx.save();
-    ctx.translate(px(0.52), py(0.46));
+    ctx.translate(px(0.52), py(0.415));
     ctx.rotate(tilt);
-    ctx.fillStyle = team.secondaryHex === '#f8fafc' ? '#0f172a' : '#f8fafc';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(5, 7, 12, 0.92)';
     ctx.font = 'bold 42px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.strokeText('PERTAMINA', 0, 0);
+    ctx.fillStyle = '#ffffff';
     ctx.fillText('PERTAMINA', 0, 0);
-    ctx.fillStyle = '#e11d48';
-    ctx.font = 'bold 18px "Chakra Petch", Arial, sans-serif';
-    ctx.fillText('ENDURO', 0, 32);
+    ctx.font = 'bold 21px "Chakra Petch", Arial, sans-serif';
+    ctx.lineWidth = 4;
+    ctx.strokeText('ENDURO · VR46', 0, 31);
+    ctx.fillStyle = '#e6f500';
+    ctx.fillText('ENDURO · VR46', 0, 31);
     ctx.restore();
+  } else if (team.pattern === 'gresini') {
+    // BK8 Gresini 2026: Pastel sky-blue + metallic silver diagonal split with red trim pinstripes
+    ctx.fillStyle = team.secondaryHex; // metallic silver
+    ctx.beginPath();
+    ctx.moveTo(px(0.40), py(0.0));
+    ctx.lineTo(px(1.0), py(0.0));
+    ctx.lineTo(px(1.0), py(0.80));
+    ctx.lineTo(px(0.24), py(0.80));
+    ctx.closePath();
+    ctx.fill();
+
+    // Red trim pinstripe borders
+    ctx.fillStyle = team.stripeHex;
+    ctx.beginPath();
+    ctx.moveTo(px(0.38), py(0.0));
+    ctx.lineTo(px(0.42), py(0.0));
+    ctx.lineTo(px(0.26), py(0.80));
+    ctx.lineTo(px(0.22), py(0.80));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(px(0.0), py(0.34));
+    ctx.lineTo(px(1.0), py(0.19));
+    ctx.lineTo(px(1.0), py(0.23));
+    ctx.lineTo(px(0.0), py(0.38));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(px(0.54), py(0.50));
+    ctx.rotate(tilt);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'italic bold 56px "Chakra Petch", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(team.sponsors.sideFairing, 0, 0);
+    ctx.fillStyle = '#dc2626';
+    ctx.font = 'bold 21px "Chakra Petch", Arial, sans-serif';
+    ctx.fillText(team.sponsors.sideSubSponsor, 0, 38);
+    ctx.restore();
+  } else if (team.pattern === 'trackhouse') {
+    // Trackhouse Aprilia 2026: Gulf Heritage (#79 Ogura) vs Cobalt-Yellow Trackhouse Stars (#25 Fernandez)
+    const isGulf = team.sponsorText === 'Gulf';
+    ctx.fillStyle = team.secondaryHex;
+    ctx.beginPath();
+    ctx.moveTo(px(0.0), py(0.34));
+    ctx.lineTo(px(1.0), py(0.16));
+    ctx.lineTo(px(1.0), py(0.34));
+    ctx.lineTo(px(0.0), py(0.54));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = team.stripeHex;
+    ctx.fillRect(Math.min(px(0.0), px(1.0)), py(0.56), rect.w, 12);
+
+    if (isGulf) {
+      // Signature white-rimmed Gulf Oil roundel badge
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(px(0.52), py(0.47), 56, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(px(0.52), py(0.47), 50, 0, Math.PI);
+      ctx.fill();
+      ctx.fillStyle = '#1e3a8a';
+      ctx.font = 'bold 38px "Chakra Petch", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Gulf', px(0.52), py(0.44));
+    } else {
+      ctx.save();
+      ctx.translate(px(0.52), py(0.48));
+      ctx.rotate(tilt);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic bold 48px "Chakra Petch", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(team.sponsors.sideFairing, 0, 0);
+      ctx.fillStyle = '#facc15';
+      ctx.font = 'bold 21px "Chakra Petch", Arial, sans-serif';
+      ctx.fillText(team.sponsors.sideSubSponsor, 0, 36);
+      ctx.restore();
+    }
   } else {
-    // Gresini / Pramac / Trackhouse dynamic angled block livery
+    // Prima Pramac Yamaha 2026 dynamic angled violet-blue livery
     ctx.fillStyle = team.secondaryHex;
     ctx.beginPath();
     ctx.moveTo(px(0.38), py(0.0));
@@ -2318,7 +2633,7 @@ function drawSideFairingZone(
     ctx.translate(px(0.52), py(0.49));
     ctx.rotate(tilt);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'italic bold 52px "Chakra Petch", Arial, sans-serif';
+    ctx.font = 'italic bold 50px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(team.sponsors.sideFairing, 0, 0);
@@ -2327,6 +2642,14 @@ function drawSideFairingZone(
     ctx.fillText(team.sponsors.sideSubSponsor, 0, 36);
     ctx.restore();
   }
+
+  // Sculpted upper-to-lower fairing clearcoat shading
+  const shade = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
+  shade.addColorStop(0.0, 'rgba(255,255,255,0.14)');
+  shade.addColorStop(0.45, 'rgba(255,255,255,0.0)');
+  shade.addColorStop(1.0, 'rgba(0,0,0,0.32)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
 
   // Bellypan MICHELIN badge
   ctx.fillStyle = '#facc15';
@@ -2360,7 +2683,12 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.rect(r.x, r.y, r.w, r.h);
     ctx.clip();
 
-    ctx.fillStyle = team.pattern === 'aprilia' ? '#12141a' : team.primaryHex;
+    ctx.fillStyle =
+      team.pattern === 'aprilia'
+        ? '#12141a'
+        : team.pattern === 'vr46'
+          ? '#e6f500'
+          : team.primaryHex;
     ctx.fillRect(r.x, r.y, r.w, r.h);
 
     if (team.pattern === 'ducati') {
@@ -2372,7 +2700,13 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
       ctx.fillRect(r.x + 28, r.y + r.h * 0.72, r.w - 56, r.h * 0.28);
     } else if (team.pattern === 'aprilia') {
       ctx.fillStyle = '#e11d1e';
-      ctx.fillRect(r.x, r.y + r.h * 0.55, r.w, r.h * 0.30);
+      ctx.fillRect(r.x, r.y + r.h * 0.54, r.w, r.h * 0.30);
+    } else if (team.pattern === 'gresini') {
+      ctx.fillStyle = team.secondaryHex;
+      ctx.fillRect(r.x + r.w * 0.36, r.y, r.w * 0.28, r.h);
+      ctx.fillStyle = team.stripeHex;
+      ctx.fillRect(r.x + r.w * 0.34, r.y, 5, r.h);
+      ctx.fillRect(r.x + r.w * 0.64, r.y, 5, r.h);
     } else {
       ctx.fillStyle = team.secondaryHex;
       ctx.fillRect(r.x + r.w * 0.36, r.y + r.h * 0.65, r.w * 0.28, r.h * 0.35);
@@ -2389,17 +2723,17 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = team.pattern === 'vr46' ? '#e6f500' : '#ffffff';
     ctx.font = 'italic bold 66px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(team.bikeNumber), numCx, numCy + 4);
 
     // Nose crest manufacturer logo & cheek sponsor
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = team.pattern === 'vr46' ? '#0b0d12' : '#f8fafc';
     ctx.font = 'bold 16px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.frontNose, numCx, r.y + 28);
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = team.pattern === 'vr46' ? '#0b0d12' : '#e2e8f0';
     ctx.font = 'italic bold 14px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.upperFairing, r.x + 42, r.y + 68);
     ctx.fillText(team.sponsors.upperFairing, r.x + r.w - 42, r.y + 68);
@@ -2413,7 +2747,7 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.fillRect(wt.x, wt.y, wt.w, wt.h);
     ctx.fillStyle = team.stripeHex;
     ctx.fillRect(wt.x, wt.y + wt.h - 14, wt.w, 8);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = team.pattern === 'vr46' ? '#0b0d12' : '#ffffff';
     ctx.font = 'bold 34px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -2427,18 +2761,24 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
       ctx.fillRect(ff.x + ff.w * 0.44, ff.y, 10, ff.h);
       ctx.fillRect(ff.x + ff.w * 0.52, ff.y, 10, ff.h);
     }
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = team.pattern === 'vr46' ? '#0b0d12' : '#ffffff';
     ctx.font = 'bold 28px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.frontFender, ff.x + ff.w * 0.5, ff.y + ff.h * 0.45);
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = team.pattern === 'vr46' ? '#0b0d12' : '#f8fafc';
     ctx.font = 'bold 14px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.frontNose, ff.x + ff.w * 0.5, ff.y + ff.h * 0.78);
 
     const ep = LIVERY_ATLAS.wingEndplate;
-    ctx.fillStyle = team.pattern === 'ducati' ? '#1d4ed8' : team.secondaryHex;
+    ctx.fillStyle =
+      team.pattern === 'ducati'
+        ? '#1d4ed8'
+        : team.pattern === 'vr46'
+          ? '#0b0d12'
+          : team.secondaryHex;
     ctx.fillRect(ep.x, ep.y, ep.w, ep.h);
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = team.pattern === 'gresini' ? '#dc2626' : '#f8fafc';
     ctx.fillRect(ep.x, ep.y, ep.w, 12);
+    ctx.fillStyle = team.pattern === 'gresini' ? '#0f172a' : '#f8fafc';
     ctx.font = 'bold 32px "Chakra Petch", Arial, sans-serif';
     ctx.fillText(team.sponsors.wingletEndplates, ep.x + ep.w * 0.5, ep.y + ep.h * 0.58);
   }
@@ -2451,29 +2791,31 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.rect(ft.x, ft.y, ft.w, ft.h);
     ctx.clip();
 
-    ctx.fillStyle = team.pattern === 'aprilia' ? '#12151c' : team.primaryHex;
-    ctx.fillRect(ft.x, ft.y, ft.w, ft.h);
+    if (team.pattern === 'monster') {
+      drawCamoPattern(ctx, ft.x, ft.y, ft.w, ft.h, ['#090c12', '#1546b8', '#1a202c']);
+    } else {
+      ctx.fillStyle =
+        team.pattern === 'aprilia'
+          ? '#12151c'
+          : team.pattern === 'vr46'
+            ? '#0b0d12'
+            : team.primaryHex;
+      ctx.fillRect(ft.x, ft.y, ft.w, ft.h);
+    }
 
     // Matte carbon knee grip lower skirts & front airbox neck
-    drawCarbonFairingOverlay(
-      ctx,
-      { x: ft.x, y: ft.y, w: ft.w, h: 64 },
-      0.92
-    );
-    drawCarbonFairingOverlay(
-      ctx,
-      { x: ft.x, y: ft.y + ft.h - 46, w: ft.w, h: 46 },
-      0.92
-    );
+    drawCarbonFairingOverlay(ctx, { x: ft.x, y: ft.y, w: ft.w, h: 64 }, 0.92);
+    drawCarbonFairingOverlay(ctx, { x: ft.x, y: ft.y + ft.h - 46, w: ft.w, h: 46 }, 0.92);
 
     if (team.pattern === 'ducati') {
       // Iconic twin white Ducati Centenario stripes down center spine
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(ft.x + ft.w * 0.39, ft.y + 56, 36, ft.h - 90);
       ctx.fillRect(ft.x + ft.w * 0.54, ft.y + 56, 36, ft.h - 90);
-
-      // Shell V-Power emblem right in center spine
       drawShellEmblem(ctx, ft.x + ft.w * 0.5, ft.y + 150, 22);
+    } else if (team.pattern === 'vr46') {
+      ctx.fillStyle = '#e6f500';
+      ctx.fillRect(ft.x + ft.w * 0.42, ft.y + 56, 56, ft.h - 90);
     } else {
       ctx.fillStyle = team.stripeHex;
       ctx.fillRect(ft.x + ft.w * 0.46, ft.y + 56, 40, ft.h - 90);
@@ -2493,7 +2835,7 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.restore();
 
     // Left & Right Tank Shoulder Manufacturer Lettering (tops facing center stripe)
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = team.pattern === 'gresini' ? '#0f172a' : '#ffffff';
     ctx.font = 'bold 24px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -2520,8 +2862,17 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.rect(tr.x, tr.y, tr.w, tr.h);
     ctx.clip();
 
-    ctx.fillStyle = team.pattern === 'aprilia' ? '#12151c' : team.primaryHex;
-    ctx.fillRect(tr.x, tr.y, tr.w, tr.h);
+    if (team.pattern === 'monster') {
+      drawCamoPattern(ctx, tr.x, tr.y, tr.w, tr.h, ['#090c12', '#171c26', '#1546b8']);
+    } else {
+      ctx.fillStyle =
+        team.pattern === 'aprilia' || team.pattern === 'vr46'
+          ? '#0b0d12'
+          : team.pattern === 'gresini'
+            ? team.secondaryHex
+            : team.primaryHex;
+      ctx.fillRect(tr.x, tr.y, tr.w, tr.h);
+    }
 
     // Carbon lower tail heat-shield section
     drawCarbonFairingOverlay(
@@ -2530,7 +2881,7 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
       0.95
     );
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = team.pattern === 'gresini' ? '#0f172a' : '#f8fafc';
     ctx.font = 'bold 24px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -2544,17 +2895,30 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
 
   {
     const tt = LIVERY_ATLAS.tailTop;
-    ctx.fillStyle = team.pattern === 'aprilia' ? '#12151c' : team.primaryHex;
+    ctx.fillStyle =
+      team.pattern === 'aprilia' || team.pattern === 'vr46'
+        ? '#0b0d12'
+        : team.primaryHex;
     ctx.fillRect(tt.x, tt.y, tt.w, tt.h);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(tt.x + tt.w * 0.34, tt.y, 24, tt.h);
-    ctx.fillRect(tt.x + tt.w * 0.56, tt.y, 24, tt.h);
+    if (team.pattern === 'ducati') {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(tt.x + tt.w * 0.34, tt.y, 24, tt.h);
+      ctx.fillRect(tt.x + tt.w * 0.56, tt.y, 24, tt.h);
+    } else {
+      ctx.fillStyle = team.stripeHex;
+      ctx.fillRect(tt.x + tt.w * 0.44, tt.y, 28, tt.h);
+    }
     if (team.pattern === 'ducati' || team.pattern === 'monster') {
       drawMonsterClaw(ctx, tt.x + tt.w * 0.5, tt.y + tt.h * 0.52, 0.75);
     }
 
     const tf = LIVERY_ATLAS.tailFin;
-    ctx.fillStyle = team.pattern === 'ducati' ? '#1d4ed8' : team.pattern === 'aprilia' ? '#12151c' : team.primaryHex;
+    ctx.fillStyle =
+      team.pattern === 'ducati'
+        ? '#1d4ed8'
+        : team.pattern === 'aprilia' || team.pattern === 'vr46'
+          ? '#0b0d12'
+          : team.primaryHex;
     ctx.fillRect(tf.x, tf.y, tf.w, tf.h);
     ctx.fillStyle = team.pattern === 'ducati' ? '#d9121a' : team.secondaryHex;
     ctx.fillRect(tf.x, tf.y + tf.h * 0.46, tf.w, tf.h * 0.54);
@@ -2596,15 +2960,44 @@ function makeLiveryFairingCanvas(team: TeamPalette): HTMLCanvasElement {
     ctx.fillText(team.sponsors.swingarm[2] || 'D.I.D', sw.x + 410, sw.y + 66);
   }
 
-  // 7. Zone G: Exhaust Shield & Accent Swatch
+  // 7. Zone G: Perforated Titanium/Carbon Exhaust Heatshield & Accent Swatch
   {
     const ex = LIVERY_ATLAS.exhaustShield;
     drawCarbonFairingOverlay(ctx, ex, 0.96);
+
+    // Metallic titanium/aluminum perforated baffle grille matching Aprilia SC-Project / Ducati Akrapovic guards
+    ctx.fillStyle = '#525b68';
+    ctx.beginPath();
+    ctx.roundRect(ex.x + 28, ex.y + 18, ex.w * 0.44, ex.h - 36, 12);
+    ctx.fill();
+    ctx.fillStyle = '#090b10';
+    for (let py = ex.y + 28; py < ex.y + ex.h - 24; py += 14) {
+      for (let px = ex.x + 42; px < ex.x + ex.w * 0.44 + 16; px += 16) {
+        const shift = ((py - ex.y) % 28 === 0) ? 0 : 8;
+        ctx.beginPath();
+        ctx.arc(px + shift, py, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Stainless M6 guard bolts
+    ctx.fillStyle = '#cbd5e1';
+    for (const [bx, by] of [
+      [ex.x + 18, ex.y + 20],
+      [ex.x + ex.w - 18, ex.y + 20],
+      [ex.x + 18, ex.y + ex.h - 20],
+      [ex.x + ex.w - 18, ex.y + ex.h - 20],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 34px "Chakra Petch", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(team.sponsors.exhaustBrand, ex.x + ex.w * 0.5, ex.y + ex.h * 0.5);
+    ctx.fillText(team.sponsors.exhaustBrand, ex.x + ex.w * 0.72, ex.y + ex.h * 0.52);
 
     const ac = LIVERY_ATLAS.accentSolid;
     ctx.fillStyle = team.secondaryHex;
@@ -2620,63 +3013,79 @@ function makeHelmetCanvas(team: TeamPalette): HTMLCanvasElement {
   c.height = 512;
   const ctx = c.getContext('2d')!;
 
-  // Carbon weave base + painted racing helmet livery
-  ctx.fillStyle = '#11141a';
+  // Carbon twill shell base + custom aero livery
+  ctx.fillStyle = '#10131a';
   ctx.fillRect(0, 0, 512, 512);
+  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+  ctx.lineWidth = 2;
+  for (let x = -512; x < 1024; x += 14) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 320, 512);
+    ctx.stroke();
+  }
 
   // Crown & side aero graphic sweep
   ctx.fillStyle = team.helmetHex;
   ctx.beginPath();
-  ctx.moveTo(0, 80);
-  ctx.lineTo(512, 40);
-  ctx.lineTo(512, 340);
-  ctx.lineTo(140, 380);
+  ctx.moveTo(0, 74);
+  ctx.lineTo(512, 34);
+  ctx.lineTo(512, 344);
+  ctx.lineTo(132, 382);
   ctx.lineTo(0, 260);
   ctx.closePath();
   ctx.fill();
 
-  // Sharp contrast racing stripe & neon lightning/chevron accent
+  // Sharp contrast racing stripe & lightning chevron accent
   ctx.fillStyle = team.stripeHex;
   ctx.beginPath();
-  ctx.moveTo(60, 210);
-  ctx.lineTo(512, 130);
-  ctx.lineTo(512, 185);
-  ctx.lineTo(80, 260);
+  ctx.moveTo(46, 206);
+  ctx.lineTo(512, 122);
+  ctx.lineTo(512, 182);
+  ctx.lineTo(74, 258);
   ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = team.primaryHex;
   ctx.beginPath();
-  ctx.moveTo(120, 275);
-  ctx.lineTo(512, 220);
-  ctx.lineTo(512, 255);
-  ctx.lineTo(135, 310);
+  ctx.moveTo(116, 276);
+  ctx.lineTo(512, 218);
+  ctx.lineTo(512, 254);
+  ctx.lineTo(132, 310);
   ctx.closePath();
   ctx.fill();
 
+  // Metallic pinstripe border
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(50, 204);
+  ctx.lineTo(512, 120);
+  ctx.stroke();
+
   // Red Bull crown disc for Red Bull / Aprilia #89 / Tech3 riders
   if (team.pattern === 'redbull' || team.pattern === 'tech3' || team.bikeNumber === 89) {
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath();
-    ctx.arc(210, 125, 42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.ellipse(204, 125, 30, 14, -0.2, 0, Math.PI * 2);
-    ctx.fill();
+    drawRedBullGraphic(ctx, 210, 122, 0.95, -0.18);
   }
 
-  // Top forehead aero vents & rubber visor seal trim
+  // Forehead aero scoop vents & visor rubber gasket seal
   ctx.fillStyle = '#07090d';
-  ctx.fillRect(42, 70, 34, 18);
-  ctx.fillRect(42, 100, 34, 18);
-  ctx.fillRect(0, 410, 512, 102);
+  ctx.fillRect(42, 66, 36, 18);
+  ctx.fillRect(42, 98, 36, 18);
+  ctx.fillRect(0, 412, 512, 100);
+
+  // Brow visor strip sponsor
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.fillRect(140, 396, 232, 24);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 14px "Chakra Petch", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(team.helmetBrand.toUpperCase(), 256, 408);
 
   // Rear number badge
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'italic bold 54px "Chakra Petch", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
   ctx.fillText(String(team.bikeNumber), 432, 290);
 
   return c;
@@ -2688,59 +3097,151 @@ function makeRiderSuitCanvas(team: TeamPalette): HTMLCanvasElement {
   c.height = 1024;
   const ctx = c.getContext('2d')!;
 
-  // Base kangaroo racing leather
-  ctx.fillStyle = team.suitHex;
+  // Base full-grain kangaroo leather
+  const suitBase =
+    team.pattern === 'aprilia'
+      ? '#0e1118'
+      : team.pattern === 'monster'
+        ? '#0d1322'
+        : team.suitHex;
+  ctx.fillStyle = suitBase;
   ctx.fillRect(0, 0, 1024, 1024);
 
-  // Dark Kevlar / Cordura stretch panels on sides & crotch
-  ctx.fillStyle = '#11141b';
-  ctx.fillRect(0, 0, 180, 1024);
-  ctx.fillRect(844, 0, 180, 1024);
+  // Dark Kevlar / Schoeller stretch gussets along inner arms, ribs & groin
+  ctx.fillStyle = '#0f1218';
+  ctx.fillRect(0, 0, 175, 1024);
+  ctx.fillRect(849, 0, 175, 1024);
   ctx.fillRect(365, 650, 294, 374);
 
+  // Pattern-specific authentic 2026 leather suit panel architecture
+  if (team.pattern === 'ducati') {
+    // Ducati Lenovo Centenary red-and-white racing suit with dual white stripes & chest armor
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(280, 160, 464, 105);
+    ctx.fillRect(468, 0, 26, 1024);
+    ctx.fillRect(530, 0, 26, 1024);
+    ctx.fillStyle = '#11141b';
+    ctx.fillRect(210, 560, 150, 240);
+    ctx.fillRect(664, 560, 150, 240);
+  } else if (team.pattern === 'aprilia') {
+    // Aprilia Racing black-and-red/purple suit matching RS-GP26 rider
+    ctx.fillStyle = '#e11d1e';
+    ctx.beginPath();
+    ctx.moveTo(190, 150);
+    ctx.lineTo(834, 150);
+    ctx.lineTo(790, 315);
+    ctx.lineTo(234, 315);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = team.stripeHex;
+    ctx.fillRect(204, 315, 616, 18);
+    ctx.fillStyle = '#e11d1e';
+    ctx.fillRect(216, 600, 130, 260);
+    ctx.fillRect(678, 600, 130, 260);
+  } else if (team.pattern === 'redbull' || team.pattern === 'tech3') {
+    // Orange-and-navy Red Bull KTM suit with solar bull chest graphic
+    ctx.fillStyle = '#ff5a00';
+    ctx.fillRect(190, 120, 644, 175);
+    ctx.fillRect(204, 580, 140, 280);
+    ctx.fillRect(680, 580, 140, 280);
+    drawRedBullGraphic(ctx, 512, 206, 1.08, 0);
+  } else if (team.pattern === 'monster') {
+    // Deep Yamaha blue + matte black camo panels + neon green Monster claw
+    drawCamoPattern(ctx, 180, 290, 664, 480, ['#090c12', '#171c26', '#1546b8']);
+    ctx.fillStyle = '#1546b8';
+    ctx.fillRect(195, 90, 634, 195);
+    drawMonsterClaw(ctx, 512, 395, 1.3);
+  } else if (team.pattern === 'hrc' || team.pattern === 'castrol') {
+    // HRC tricolor red/white/blue + Castrol green chest/thigh panels
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(205, 135, 614, 150);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(205, 285, 614, 72);
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(205, 580, 150, 280);
+    ctx.fillRect(669, 580, 150, 280);
+    drawHondaWing(ctx, 512, 198, 1.1, '#dc2626');
+  } else if (team.pattern === 'vr46') {
+    // VR46 Blackandlight fluo yellow upper + pitch-black lower suit
+    ctx.fillStyle = '#e6f500';
+    ctx.fillRect(185, 60, 654, 285);
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillRect(185, 345, 654, 679);
+    ctx.fillStyle = '#e6f500';
+    ctx.fillRect(204, 345, 40, 520);
+    ctx.fillRect(780, 345, 40, 520);
+  } else if (team.pattern === 'gresini') {
+    // Gresini pastel sky-blue + metallic silver chest/leg panels with red trim lines
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(210, 145, 604, 140);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(210, 138, 604, 10);
+    ctx.fillRect(210, 285, 604, 10);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(206, 580, 140, 250);
+    ctx.fillRect(678, 580, 140, 250);
+  } else {
+    ctx.fillStyle = team.secondaryHex;
+    ctx.fillRect(246, 175, 532, 84);
+  }
+
   // Micro-perforated chest/back leather ventilation
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillStyle = 'rgba(0,0,0,0.20)';
   for (let y = 230; y < 650; y += 14) {
     for (let x = 240; x < 784; x += 14) {
       ctx.fillRect(x, y, 3, 3);
     }
   }
 
-  // Accordion flex ribs (lumbar & shoulders)
+  // Accordion flex ribs (lumbar & shoulder blades)
   for (let y = 678; y < 854; y += 16) {
     ctx.fillStyle = 'rgba(255,255,255,0.09)';
     ctx.fillRect(270, y, 484, 5);
-    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.fillRect(270, y + 5, 484, 5);
   }
 
-  // Contrast team stripes & Alpinestars-style chest/thigh bands
+  // Contrast outer shoulder/leg piping stripes
   ctx.fillStyle = team.stripeHex;
-  ctx.fillRect(202, 0, 44, 1024);
-  ctx.fillRect(778, 0, 44, 1024);
+  ctx.fillRect(198, 0, 36, 1024);
+  ctx.fillRect(790, 0, 36, 1024);
 
-  ctx.fillStyle = team.secondaryHex;
-  ctx.fillRect(246, 175, 532, 84);
+  // Sponsor badge & rider race number integrated into leather chest/back
+  const chestTextCol =
+    team.pattern === 'ducati' || team.pattern === 'hrc' || team.pattern === 'castrol' || team.pattern === 'gresini' || team.pattern === 'vr46'
+      ? '#0f172a'
+      : '#f8fafc';
+  if (team.pattern !== 'redbull' && team.pattern !== 'tech3') {
+    ctx.fillStyle = chestTextCol;
+    ctx.font = 'bold 34px "Chakra Petch", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(team.sponsorText.toUpperCase(), 512, 214);
+  }
 
-  // Clean integrated racing number & brand typography on suit
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'italic bold 116px "Chakra Petch", Arial, sans-serif';
+  ctx.font = 'italic bold 110px "Chakra Petch", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(team.bikeNumber), 512, 410);
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 34px "Chakra Petch", Arial, sans-serif';
-  ctx.fillText(team.sponsorText.toUpperCase(), 512, 218);
+  ctx.fillText(String(team.bikeNumber), 512, 425);
 
   ctx.fillStyle = 'rgba(255,255,255,0.88)';
   ctx.font = 'italic bold 24px "Chakra Petch", Arial, sans-serif';
-  ctx.fillText(team.suitBrand.toLowerCase(), 512, 520);
+  ctx.fillText(team.suitBrand.toLowerCase(), 512, 530);
+
+  // Molded shoulder/elbow/chest leather panel shading & titanium TPU protection cups
+  const chestShade = ctx.createLinearGradient(0, 120, 0, 560);
+  chestShade.addColorStop(0, 'rgba(255,255,255,0.10)');
+  chestShade.addColorStop(0.5, 'rgba(0,0,0,0.0)');
+  chestShade.addColorStop(1, 'rgba(0,0,0,0.28)');
+  ctx.fillStyle = chestShade;
+  ctx.fillRect(198, 120, 628, 440);
 
   // Double-stitched leather seam outline
-  ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.24)';
   ctx.lineWidth = 3;
-  ctx.strokeRect(202, 14, 620, 996);
+  ctx.strokeRect(198, 14, 628, 996);
 
   return c;
 }

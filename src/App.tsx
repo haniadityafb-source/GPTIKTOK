@@ -5,10 +5,13 @@ import {
   createRaceEngine,
   MOTOGP_TEAMS,
   PaceMode,
+  parseLaunchParams,
   pickRandomCircuitId,
   RaceEngineState,
   REPLAY_CAPTURE_INTERVAL_SEC,
   resetRace,
+  seedAutostartGrid,
+  setPreferredLivery,
   setReplayScrub,
   setRiderPaceMode,
   startRace,
@@ -106,25 +109,41 @@ function buildInitialHud(engine: RaceEngineState): HudSnapshot {
 }
 
 export default function App() {
+  const launchRef = useRef(
+    parseLaunchParams(typeof window !== 'undefined' ? window.location.search : '')
+  );
   const engineRef = useRef<RaceEngineState | null>(null);
   if (!engineRef.current) {
-    engineRef.current = createRaceEngine(pickRandomCircuitId());
+    const engine = createRaceEngine(launchRef.current.circuitId ?? pickRandomCircuitId());
+    if (launchRef.current.liveryId) {
+      setPreferredLivery(engine, launchRef.current.liveryId);
+    }
+    if (launchRef.current.autostart) {
+      seedAutostartGrid(engine, 8);
+    }
+    engineRef.current = engine;
   }
 
   const [hud, setHud] = useState<HudSnapshot>(() => buildInitialHud(engineRef.current!));
-  const [cameraMode, setCameraMode] = useState<CameraMode>(1);
-  const [autoCam, setAutoCam] = useState<boolean>(true);
+  const [cameraMode, setCameraMode] = useState<CameraMode>(launchRef.current.cameraMode ?? 1);
+  const [autoCam, setAutoCam] = useState<boolean>(!launchRef.current.cameraMode);
   const [overtakeAutoFocus, setOvertakeAutoFocus] = useState<boolean>(true);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>('ultra');
   const [focusedSlot, setFocusedSlot] = useState<number | null>(null);
   const [showRiderLabels, setShowRiderLabels] = useState<boolean>(true);
   const [paused, setPaused] = useState<boolean>(false);
-  const [bikeInspection, setBikeInspection] = useState<BikeInspectionState>({
+  const [preferredLiveryId, setPreferredLiveryId] = useState<string>(
+    () =>
+      launchRef.current.liveryId ??
+      MOTOGP_TEAMS[engineRef.current!.liveryOrder[0] ?? 0]?.liveryId ??
+      'ducati-lenovo-63'
+  );
+  const [bikeInspection, setBikeInspection] = useState<BikeInspectionState>(() => ({
     active: false,
-    liveryId: 'ducati-lenovo-63',
+    liveryId: launchRef.current.liveryId ?? 'ducati-lenovo-63',
     angle: 'three_quarter',
     showRider: false,
-  });
+  }));
   const [recentGifts, setRecentGifts] = useState<IncomingGiftEvent[]>([]);
   const [tiktokStatus, setTiktokStatus] = useState<TikTokConnectionStatus>({
     status: 'disconnected',
@@ -322,6 +341,19 @@ export default function App() {
   const handleAssignRiderTeam = useCallback((slotIndex: number, liveryId: string) => {
     if (!engineRef.current) return;
     if (assignRiderTeam(engineRef.current, slotIndex, liveryId)) {
+      if (slotIndex === 0) {
+        setPreferredLivery(engineRef.current, liveryId);
+        setPreferredLiveryId(liveryId);
+      }
+      setHud(buildInitialHud(engineRef.current));
+    }
+  }, []);
+
+  const handleChangePreferredLivery = useCallback((liveryId: string) => {
+    setPreferredLiveryId(liveryId);
+    setBikeInspection((prev) => (prev.active ? prev : { ...prev, liveryId }));
+    if (engineRef.current) {
+      setPreferredLivery(engineRef.current, liveryId);
       setHud(buildInitialHud(engineRef.current));
     }
   }, []);
@@ -614,6 +646,8 @@ export default function App() {
             onToggleReplayPause={handleToggleReplayPause}
             onScrubReplay={handleScrubReplay}
             onAssignRiderTeam={handleAssignRiderTeam}
+            preferredLiveryId={preferredLiveryId}
+            onChangePreferredLivery={handleChangePreferredLivery}
             bikeInspection={bikeInspection}
             onToggleBikeInspection={handleToggleBikeInspection}
             onChangeInspectionLivery={handleChangeInspectionLivery}

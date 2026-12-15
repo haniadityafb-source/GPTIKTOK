@@ -166,6 +166,7 @@ export interface RaceEngineState {
   standings: RiderState[];
   viewerCount: number;
   liveryOrder: number[];
+  preferredLiveryId: string | null;
   activeOvertake: OvertakeEvent | null;
   overtakeCooldownSec: number;
   nextOvertakeSeq: number;
@@ -307,6 +308,7 @@ export function createRaceEngine(circuitId: CircuitDefinition['id'] = 'mugello')
     standings: [],
     viewerCount: 0,
     liveryOrder: createShuffledLiveryOrder(),
+    preferredLiveryId: null,
     activeOvertake: null,
     overtakeCooldownSec: 0,
     nextOvertakeSeq: 1,
@@ -315,6 +317,93 @@ export function createRaceEngine(circuitId: CircuitDefinition['id'] = 'mugello')
     replay: createEmptyReplayState(),
     winnerSnapshot: null,
   };
+}
+
+function pinLiveryToSlotZero(liveryOrder: number[], liveryId: string | null): void {
+  if (!liveryId) return;
+  const targetIdx = MOTOGP_TEAMS.findIndex((t) => t.liveryId === liveryId);
+  if (targetIdx < 0) return;
+  const pos = liveryOrder.indexOf(targetIdx);
+  if (pos > 0) {
+    const tmp = liveryOrder[0];
+    liveryOrder[0] = targetIdx;
+    liveryOrder[pos] = tmp;
+  } else if (pos < 0 && liveryOrder.length > 0) {
+    liveryOrder[0] = targetIdx;
+  }
+}
+
+export function setPreferredLivery(state: RaceEngineState, liveryId: string | null): boolean {
+  if (!liveryId) {
+    state.preferredLiveryId = null;
+    return true;
+  }
+  const team = MOTOGP_TEAMS.find((t) => t.liveryId === liveryId);
+  if (!team) return false;
+  state.preferredLiveryId = liveryId;
+  pinLiveryToSlotZero(state.liveryOrder, liveryId);
+  if (state.riders.length > 0) {
+    assignRiderTeam(state, 0, liveryId);
+  }
+  return true;
+}
+
+export interface LaunchParams {
+  circuitId?: CircuitDefinition['id'];
+  liveryId?: string;
+  cameraMode?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  autostart: boolean;
+}
+
+export function parseLaunchParams(search: string): LaunchParams {
+  const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+  const rawCircuit = params.get('circuit')?.trim();
+  const circuitId =
+    rawCircuit && ALL_CIRCUIT_IDS.includes(rawCircuit as CircuitDefinition['id'])
+      ? (rawCircuit as CircuitDefinition['id'])
+      : undefined;
+
+  const rawTeam = (params.get('team') || params.get('livery'))?.trim();
+  const liveryId =
+    rawTeam && MOTOGP_TEAMS.some((t) => t.liveryId === rawTeam) ? rawTeam : undefined;
+
+  const rawCam = params.get('cam');
+  const camNum = rawCam ? Number.parseInt(rawCam, 10) : NaN;
+  const cameraMode =
+    Number.isInteger(camNum) && camNum >= 1 && camNum <= 8
+      ? (camNum as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)
+      : undefined;
+
+  const rawAuto = params.get('autostart')?.trim().toLowerCase();
+  const autostart = rawAuto === '1' || rawAuto === 'true';
+
+  return { circuitId, liveryId, cameraMode, autostart };
+}
+
+export function seedAutostartGrid(state: RaceEngineState, count = 8): void {
+  const clamped = Math.max(1, Math.min(MAX_RIDERS, count));
+  for (let i = 0; i < clamped; i++) {
+    const livIdx = state.liveryOrder[i % state.liveryOrder.length] ?? i;
+    const team = MOTOGP_TEAMS[livIdx % MOTOGP_TEAMS.length];
+    const cleanHandle = team.officialRiderName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    applyGiftToRace(state, {
+      eventId: `autostart-${i + 1}`,
+      username: `${cleanHandle}_${team.bikeNumber}`,
+      nickname: team.officialRiderName,
+      giftName: i === 0 ? 'Galaxy' : 'Mawar',
+      giftEmoji: i === 0 ? '🌌' : '🌹',
+      coins: i === 0 ? 1000 : 10,
+      repeatCount: 1,
+      powerPoints: i === 0 ? 220 : 40 - i * 2,
+      boostDurationSec: i === 0 ? 6 : 2.5,
+      accentHex: team.primaryHex,
+      timestamp: Date.now(),
+    });
+  }
+  startRace(state);
 }
 
 export function startRace(state: RaceEngineState): boolean {
@@ -372,6 +461,7 @@ export function resetRace(state: RaceEngineState, randomizeCircuit = false): voi
   state.standings = [];
   state.viewerCount = 0;
   state.liveryOrder = createShuffledLiveryOrder();
+  pinLiveryToSlotZero(state.liveryOrder, state.preferredLiveryId);
   state.raceNumber = nextRaceNum;
   state.phase = 'waiting';
   state.elapsedSec = 0;
@@ -665,6 +755,36 @@ export function stepRaceEngine(state: RaceEngineState, rawDt: number): void {
   }
 }
 
+export function computeMotoGPRacingLineOffset(
+  currentCurvature: number,
+  leanCurvature: number,
+  entryCurvature: number,
+  exitCurvature: number,
+  maxLane: number
+): number {
+  const apexCurv = currentCurvature * 0.6 + leanCurvature * 0.4;
+  const absApex = Math.abs(apexCurv);
+  const absEntry = Math.abs(entryCurvature);
+  const absExit = Math.abs(exitCurvature);
+
+  // Phase 2 (In): Inside apex hugging (+nx on right turns, -nx on left turns)
+  let baseLine = Math.max(-maxLane * 0.8, Math.min(maxLane * 0.8, apexCurv * 150));
+
+  // Phase 1 (Out - Braking Entry): Straight/transition before a sharper corner -> swing wide outside
+  if (absEntry > 0.0085 && absApex < absEntry * 0.62) {
+    const entryWeight = Math.min(1, (absEntry - 0.0085) * 42) * (1 - absApex / (absEntry * 0.62));
+    const wideEntry = -Math.sign(entryCurvature) * maxLane * 0.72;
+    baseLine = baseLine * (1 - entryWeight * 0.85) + wideEntry * (entryWeight * 0.85);
+  } else if (absExit > 0.0085 && absApex < absExit * 0.6) {
+    // Phase 3 (Out - Corner Exit): Unwinding from a sharp corner -> run wide onto exit kerb
+    const exitWeight = Math.min(1, (absExit - 0.0085) * 42) * (1 - absApex / (absExit * 0.6));
+    const wideExit = -Math.sign(exitCurvature) * maxLane * 0.66;
+    baseLine = baseLine * (1 - exitWeight * 0.8) + wideExit * (exitWeight * 0.8);
+  }
+
+  return Math.max(-maxLane * 0.82, Math.min(maxLane * 0.82, baseLine));
+}
+
 function advanceBikes(state: RaceEngineState, dt: number, cooldownCruise: boolean): void {
   const { circuit } = state;
   const halfW = circuit.def.trackWidth * 0.5;
@@ -680,11 +800,15 @@ function advanceBikes(state: RaceEngineState, dt: number, cooldownCruise: boolea
     const mfr = MANUFACTURER_SPECS[r.team.manufacturer];
     const sample = sampleTrackAt(circuit, r.lapT);
 
-    // Look-ahead sample (~0.45s ahead) so riders brake smoothly into hairpins & lean into entry
+    // Look-ahead / look-behind samples for 3-phase Out -> In -> Out trajectory
     const brakeLookAheadT = Math.min(0.06, Math.max(0.01, (r.speedMps * 0.45) / circuit.totalLength));
     const brakeSample = sampleTrackAt(circuit, r.lapT + brakeLookAheadT);
     const leanLookAheadT = Math.min(0.035, Math.max(0.006, (r.speedMps * 0.22) / circuit.totalLength));
     const leanSample = sampleTrackAt(circuit, r.lapT + leanLookAheadT);
+    const entryLookAheadT = Math.min(0.085, Math.max(0.018, (r.speedMps * 0.85) / circuit.totalLength));
+    const entrySample = sampleTrackAt(circuit, r.lapT + entryLookAheadT);
+    const exitLookBehindT = Math.min(0.055, Math.max(0.01, (r.speedMps * 0.42) / circuit.totalLength));
+    const exitSample = sampleTrackAt(circuit, ((r.lapT - exitLookBehindT) % 1 + 1) % 1);
 
     const absCurv = Math.max(Math.abs(sample.curvature), Math.abs(brakeSample.curvature) * 0.92);
     const cornerFactor = 1 / (1 + absCurv * 34);
@@ -735,6 +859,7 @@ function advanceBikes(state: RaceEngineState, dt: number, cooldownCruise: boolea
     let passSpeedBonus = 0;
     let hadContact = false;
 
+    let insideDiveBias = 0;
     for (let j = 0; j < state.riders.length; j++) {
       if (i === j) continue;
       const other = state.riders[j];
@@ -755,6 +880,9 @@ function advanceBikes(state: RaceEngineState, dt: number, cooldownCruise: boolea
           lateralAvoidSum += avoidSign * w * 1.9;
           if (dMeters > 0.5 && dMeters < 16 && (r.boostTimer > 0 || targetSpeed > r.speedMps)) {
             passSpeedBonus = Math.max(passSpeedBonus, w * 2.2);
+            if (Math.abs(entrySample.curvature) > 0.008) {
+              insideDiveBias = Math.sign(entrySample.curvature) * 0.65 * w;
+            }
           }
 
           // Close-quarters bike contact repulsion + mild momentum scrub
@@ -775,13 +903,18 @@ function advanceBikes(state: RaceEngineState, dt: number, cooldownCruise: boolea
       }
     }
 
-    // Authentic racing line: hug the inside kerb (+nx on right turns where curvature > 0, -nx on left turns)
-    const apexCurv = sample.curvature * 0.6 + leanSample.curvature * 0.4;
-    const apexOffset = Math.max(-maxLane * 0.78, Math.min(maxLane * 0.78, apexCurv * 145));
-    const spreadOffset = ((r.slotIndex % 5) - 2) * 0.42 * (1 - Math.min(0.85, absCurv * 25));
-    const clampedAvoid = Math.max(-3.0, Math.min(3.0, lateralAvoidSum + collisionRepulse));
-    const desiredTargetLane = Math.max(-maxLane, Math.min(maxLane, apexOffset + spreadOffset + clampedAvoid));
-    r.targetLaneOffset += (desiredTargetLane - r.targetLaneOffset) * (1 - Math.exp(-4.0 * dt));
+    // Authentic 3-phase Out -> In -> Out MotoGP racing line
+    const idealLineOffset = computeMotoGPRacingLineOffset(
+      sample.curvature,
+      leanSample.curvature,
+      entrySample.curvature,
+      exitSample.curvature,
+      maxLane
+    );
+    const spreadOffset = ((r.slotIndex % 5) - 2) * 0.38 * (1 - Math.min(0.88, absCurv * 25));
+    const clampedAvoid = Math.max(-2.8, Math.min(2.8, lateralAvoidSum + collisionRepulse + insideDiveBias));
+    const desiredTargetLane = Math.max(-maxLane, Math.min(maxLane, idealLineOffset + spreadOffset + clampedAvoid));
+    r.targetLaneOffset += (desiredTargetLane - r.targetLaneOffset) * (1 - Math.exp(-3.4 * dt));
 
     const accelRate =
       targetSpeed > r.speedMps
@@ -859,7 +992,9 @@ function advanceBikes(state: RaceEngineState, dt: number, cooldownCruise: boolea
     }
 
     const prevLane = r.laneOffset;
-    r.laneOffset += (r.targetLaneOffset - r.laneOffset) * (1 - Math.exp(-2.4 * dt));
+    const rawLaneStep = (r.targetLaneOffset - r.laneOffset) * (1 - Math.exp(-2.4 * dt));
+    const maxLateralStep = 5.8 * dt;
+    r.laneOffset += Math.max(-maxLateralStep, Math.min(maxLateralStep, rawLaneStep));
 
     const nextSample = sampleTrackAt(circuit, r.lapT);
     r.worldX = nextSample.x + nextSample.nx * r.laneOffset;

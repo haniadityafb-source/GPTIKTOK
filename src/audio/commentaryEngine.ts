@@ -15,6 +15,25 @@ export interface CommentaryStatus {
 
 type ExcitementLevel = 'normal' | 'high' | 'peak';
 
+interface CommentaryTelemetryPayload {
+  eventType: 'lights_out' | 'overtake' | 'gift_surge' | 'final_lap' | 'finish' | 'telemetry' | 'test';
+  circuitName: string;
+  lap: number;
+  totalLaps: number;
+  leaderName: string;
+  bikeNumber?: number;
+  teamName?: string;
+  modelName?: string;
+  speedKmh?: number;
+  leanDegrees?: number;
+  gapSec?: number;
+  passedName?: string;
+  newRank?: number;
+  giftName?: string;
+  giftSender?: string;
+  winnerPoints?: number;
+}
+
 function speakableName(displayName: string): string {
   return displayName.replace(/^@+/, '').replace(/[_-]+/g, ' ').trim() || 'Pembalap';
 }
@@ -26,6 +45,7 @@ export class MotoGPCommentaryController {
   private voiceVolume = 0.95;
 
   private geminiAvailable = false;
+  private geminiAiAvailable = false;
   private geminiChecked = false;
   private isSpeaking = false;
   private lastLine = '';
@@ -54,11 +74,16 @@ export class MotoGPCommentaryController {
     try {
       const res = await fetch('/api/commentary/status');
       if (res.ok) {
-        const data = (await res.json()) as { geminiTtsAvailable?: boolean };
+        const data = (await res.json()) as {
+          geminiTtsAvailable?: boolean;
+          geminiAiCommentatorAvailable?: boolean;
+        };
         this.geminiAvailable = Boolean(data.geminiTtsAvailable);
+        this.geminiAiAvailable = Boolean(data.geminiAiCommentatorAvailable ?? data.geminiTtsAvailable);
       }
     } catch {
       this.geminiAvailable = false;
+      this.geminiAiAvailable = false;
     }
     this.emitStatus();
   }
@@ -125,6 +150,79 @@ export class MotoGPCommentaryController {
     this.lastColorCommentaryMs = 0;
   }
 
+  private async callEventCommentary(
+    payload: CommentaryTelemetryPayload,
+    fallbackText: string,
+    excitement: ExcitementLevel,
+    priority: boolean
+  ): Promise<void> {
+    if (!this.enabled || this.muted) return;
+    if (this.isSpeaking && !priority) return;
+
+    const nowMs = Date.now();
+    if (!priority && nowMs - this.lastSpokenAtMs < 4600) return;
+
+    if (this.geminiAiAvailable && this.geminiAvailable && this.audio.isUnlocked()) {
+      if (priority && this.isSpeaking) {
+        this.stopSpeaking();
+      }
+      this.lastSpokenAtMs = nowMs;
+      this.lastLine = fallbackText;
+      this.isSpeaking = true;
+      this.audio.beginVoiceDuck();
+      this.emitStatus();
+
+      const finishSpeech = () => {
+        if (this.isSpeaking) {
+          this.isSpeaking = false;
+          this.audio.endVoiceDuck();
+          this.emitStatus();
+        }
+      };
+
+      try {
+        this.inFlightAbort?.abort();
+        this.inFlightAbort = new AbortController();
+        const res = await fetch('/api/commentary/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload, excitement }),
+          signal: this.inFlightAbort.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { text?: string; audioBase64?: string };
+          if (data.text && data.audioBase64) {
+            this.errorNote = undefined;
+            this.lastLine = data.text;
+            this.emitStatus();
+            await this.audio.playWavBase64(data.audioBase64, finishSpeech);
+            return;
+          }
+        } else {
+          const errPayload = (await res.json().catch(() => ({}))) as { available?: boolean; error?: string };
+          if (errPayload.available === false) {
+            this.geminiAiAvailable = false;
+            this.geminiAvailable = false;
+          }
+          if (errPayload.error) {
+            this.errorNote = errPayload.error;
+          }
+        }
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          finishSpeech();
+          return;
+        }
+      }
+
+      // Smooth fallback to browser SpeechSynthesis using fallbackText if AI request fails
+      this.speakViaBrowserSpeech(fallbackText, excitement, finishSpeech);
+      return;
+    }
+
+    await this.speak(fallbackText, excitement, priority);
+  }
+
   public handleHudSnapshot(hud: HudSnapshot): void {
     if (!this.enabled || this.muted) {
       this.lastPhase = hud.phase;
@@ -140,8 +238,8 @@ export class MotoGPCommentaryController {
     if (hud.phase === 'countdown' && this.lastPhase === 'waiting') {
       this.lastPhase = 'countdown';
       this.lastLapAnnounced = 0;
-      this.speak(
-        `Para pembalap bersiap di garis start ${circuitName}. Lima lampu merah menyala, bersiap melesat!`,
+      void this.speak(
+        `Seluruh pembalap mengunci garis start ${circuitName}. Lima lampu merah menyala, rpm meraung di launch control!`,
         'high',
         true
       );
@@ -152,10 +250,25 @@ export class MotoGPCommentaryController {
     if (hud.phase === 'racing' && this.lastPhase !== 'racing') {
       this.lastPhase = 'racing';
       this.lastLapAnnounced = 1;
-      const leaderCall = leader
-        ? `${speakableName(leader.displayName)} langsung memimpin rombongan menuju tikungan pertama!`
-        : 'Seluruh pembalap melesat menuju tikungan pertama!';
-      this.speak(`Lampu padam, balapan di ${circuitName} dimulai! ${leaderCall}`, 'peak', true);
+      const leaderName = leader ? speakableName(leader.displayName) : 'Pembalap terdepan';
+      const fallback = leader
+        ? `Lights out! Balapan MotoGP ${circuitName} dimulai! ${leaderName} mencetak holeshot sempurna menuju tikungan pertama!`
+        : `Lampu padam, balapan di ${circuitName} dimulai! Seluruh pembalap melesat menuju apex pertama!`;
+      void this.callEventCommentary(
+        {
+          eventType: 'lights_out',
+          circuitName,
+          lap: 1,
+          totalLaps: TOTAL_LAPS,
+          leaderName,
+          bikeNumber: leader?.bikeNumber,
+          teamName: leader?.teamName,
+          speedKmh: leader?.speedKmh,
+        },
+        fallback,
+        'peak',
+        true
+      );
       return;
     }
 
@@ -164,8 +277,20 @@ export class MotoGPCommentaryController {
       this.lastPhase = 'finished';
       this.finishAnnouncedRaceNum = hud.winnerSnapshot.raceNumber;
       const winName = speakableName(hud.winnerSnapshot.winnerName);
-      this.speak(
-        `Bendera finis berkibar! ${winName} keluar sebagai juara di ${circuitName} dengan ${hud.winnerSnapshot.winnerPoints} poin!`,
+      const topEntry = hud.winnerSnapshot.topTen[0];
+      const fallback = `Bendera finis berkibar di ${circuitName}! ${winName} merengkuh kemenangan gemilang bersama ${topEntry?.teamName ?? 'tim pabrikan'}!`;
+      void this.callEventCommentary(
+        {
+          eventType: 'finish',
+          circuitName,
+          lap: TOTAL_LAPS,
+          totalLaps: TOTAL_LAPS,
+          leaderName: winName,
+          bikeNumber: topEntry?.bikeNumber,
+          teamName: topEntry?.teamName,
+          winnerPoints: hud.winnerSnapshot.winnerPoints,
+        },
+        fallback,
         'peak',
         true
       );
@@ -186,16 +311,31 @@ export class MotoGPCommentaryController {
       this.lastLapAnnounced = hud.currentLap;
       if (hud.currentLap === TOTAL_LAPS) {
         const lName = leader ? speakableName(leader.displayName) : 'Pemimpin balapan';
-        this.speak(
-          `Putaran terakhir! Final lap di ${circuitName}! ${lName} memacu motor sekuat tenaga di posisi terdepan!`,
+        const fallback = `Putaran terakhir di ${circuitName}! ${lName} memacu habis di final lap demi mempertahankan posisi terdepan!`;
+        void this.callEventCommentary(
+          {
+            eventType: 'final_lap',
+            circuitName,
+            lap: hud.currentLap,
+            totalLaps: TOTAL_LAPS,
+            leaderName: lName,
+            bikeNumber: leader?.bikeNumber,
+            teamName: leader?.teamName,
+            speedKmh: leader?.speedKmh,
+            gapSec: p2?.gapToLeaderSec,
+          },
+          fallback,
           'peak',
           true
         );
         return;
       } else if (leader && nowMs - this.lastSpokenAtMs > 4200) {
-        const gapText = p2 && p2.gapToLeaderSec > 0 ? ` unggul ${p2.gapToLeaderSec.toFixed(1)} detik dari ${speakableName(p2.displayName)}` : '';
-        this.speak(
-          `Memasuki putaran ke-${hud.currentLap}, ${speakableName(leader.displayName)} masih memimpin${gapText}.`,
+        const gapText =
+          p2 && p2.gapToLeaderSec > 0
+            ? ` memimpin ${p2.gapToLeaderSec.toFixed(1)} detik di depan ${speakableName(p2.displayName)}`
+            : '';
+        void this.speak(
+          `Memasuki lap ke-${hud.currentLap} di ${circuitName}, ${speakableName(leader.displayName)}${gapText}.`,
           'normal',
           false
         );
@@ -209,12 +349,29 @@ export class MotoGPCommentaryController {
       if (nowMs - this.lastSpokenAtMs > 5200 && !this.isSpeaking) {
         const passer = speakableName(hud.overtakeAlert.passerName);
         const passed = speakableName(hud.overtakeAlert.passedName);
+        const passerState = hud.standings.find((s) => s.slotIndex === hud.overtakeAlert?.passerSlot);
         const lines = [
-          `Luar biasa! ${passer} melakukan pengereman telat dan menyalip ${passed} ke posisi ${hud.overtakeAlert.newRank}!`,
-          `Aksi berani dari ${passer}! Menusuk dari sisi dalam dan langsung melewati ${passed}!`,
-          `Duel panas! ${passer} merebut peringkat ${hud.overtakeAlert.newRank} setelah melewati ${passed}!`,
+          `Late braking luar biasa dari ${passer}! Menyelam ke apex dalam dan melewati ${passed} ke posisi ${hud.overtakeAlert.newRank}!`,
+          `Slipstream sempurna di zona pengereman! ${passer} langsung menyalip ${passed}!`,
+          `Duel wheel-to-wheel yang berani! ${passer} merebut peringkat ${hud.overtakeAlert.newRank} dari ${passed}!`,
         ];
-        this.speak(lines[hud.overtakeAlert.id % lines.length], 'high', false);
+        void this.callEventCommentary(
+          {
+            eventType: 'overtake',
+            circuitName,
+            lap: hud.currentLap,
+            totalLaps: TOTAL_LAPS,
+            leaderName: passer,
+            bikeNumber: passerState?.bikeNumber,
+            teamName: passerState?.teamName,
+            speedKmh: passerState?.speedKmh,
+            passedName: passed,
+            newRank: hud.overtakeAlert.newRank,
+          },
+          lines[hud.overtakeAlert.id % lines.length],
+          'high',
+          false
+        );
         return;
       }
     }
@@ -224,8 +381,19 @@ export class MotoGPCommentaryController {
       this.lastGiftId = hud.giftOverlay.eventId;
       if (hud.giftOverlay.powerPoints >= 50 && nowMs - this.lastSpokenAtMs > 5800 && !this.isSpeaking) {
         const sender = speakableName(hud.giftOverlay.username);
-        this.speak(
-          `Serangan penuh dari ${sender} lewat ${hud.giftOverlay.giftName}! Kecepatan motor melonjak tajam!`,
+        const fallback = `Tambahan tenaga penuh untuk ${sender} lewat ${hud.giftOverlay.giftName}! Akselerasi motor langsung melesat!`;
+        void this.callEventCommentary(
+          {
+            eventType: 'gift_surge',
+            circuitName,
+            lap: hud.currentLap,
+            totalLaps: TOTAL_LAPS,
+            leaderName: sender,
+            giftName: hud.giftOverlay.giftName,
+            giftSender: sender,
+            speedKmh: leader?.speedKmh,
+          },
+          fallback,
           'high',
           false
         );
@@ -237,14 +405,38 @@ export class MotoGPCommentaryController {
     if (leader && nowMs - this.lastSpokenAtMs > 14000 && nowMs - this.lastColorCommentaryMs > 14000 && !this.isSpeaking) {
       this.lastColorCommentaryMs = nowMs;
       if (leader.speedKmh >= 280) {
-        this.speak(
-          `${speakableName(leader.displayName)} melaju kencang ${leader.speedKmh} kilometer per jam di lintasan lurus ${circuitName}!`,
+        const fallback = `${speakableName(leader.displayName)} menyentuh top speed ${leader.speedKmh} kilometer per jam di lintasan lurus ${circuitName}!`;
+        void this.callEventCommentary(
+          {
+            eventType: 'telemetry',
+            circuitName,
+            lap: hud.currentLap,
+            totalLaps: TOTAL_LAPS,
+            leaderName: speakableName(leader.displayName),
+            bikeNumber: leader.bikeNumber,
+            teamName: leader.teamName,
+            speedKmh: leader.speedKmh,
+            leanDegrees: leader.leanDegrees,
+          },
+          fallback,
           'normal',
           false
         );
       } else if (leader.leanDegrees >= 44) {
-        this.speak(
-          `Kemiringan motor ekstrem ${leader.leanDegrees} derajat dari ${speakableName(leader.displayName)} saat menaklukkan tikungan ${circuitName}!`,
+        const fallback = `Elbow down di apex! Kemiringan ekstrem ${leader.leanDegrees} derajat dari ${speakableName(leader.displayName)} menaklukkan tikungan ${circuitName}!`;
+        void this.callEventCommentary(
+          {
+            eventType: 'telemetry',
+            circuitName,
+            lap: hud.currentLap,
+            totalLaps: TOTAL_LAPS,
+            leaderName: speakableName(leader.displayName),
+            bikeNumber: leader.bikeNumber,
+            teamName: leader.teamName,
+            speedKmh: leader.speedKmh,
+            leanDegrees: leader.leanDegrees,
+          },
+          fallback,
           'normal',
           false
         );
@@ -254,8 +446,18 @@ export class MotoGPCommentaryController {
 
   public async triggerTestCall(circuitName: string): Promise<void> {
     this.audio.unlock();
-    await this.speak(
-      `Selamat datang di siaran langsung MotoGP ${circuitName}! Seluruh pembalap siap bertarung menuju garis finis!`,
+    await this.callEventCommentary(
+      {
+        eventType: 'test',
+        circuitName,
+        lap: 1,
+        totalLaps: TOTAL_LAPS,
+        leaderName: 'Pecco Bagnaia',
+        bikeNumber: 63,
+        teamName: 'Ducati Lenovo Team',
+        speedKmh: 342,
+      },
+      `Selamat datang di siaran langsung MotoGP ${circuitName}! Seluruh pembalap siap bertarung habis-habisan menuju garis finis!`,
       'high',
       true
     );

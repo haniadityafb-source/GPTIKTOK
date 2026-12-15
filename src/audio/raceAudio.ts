@@ -67,13 +67,65 @@ export function computeMotoGPTelemetryRpm(
   };
 }
 
+export function buildV4ExhaustWaveformCoeffs(
+  manufacturer: EngineAudioFrame['manufacturer'],
+  harmonicCount = 24
+): { real: Float32Array<ArrayBuffer>; imag: Float32Array<ArrayBuffer> } {
+  const len = Math.max(8, harmonicCount) + 1;
+  const real = new Float32Array(new ArrayBuffer(len * 4));
+  const imag = new Float32Array(new ArrayBuffer(len * 4));
+
+  // Uneven 4-cylinder crank firing intervals (degrees over 720° 4-stroke cycle)
+  const firingDeg: number[] =
+    manufacturer === 'Ducati'
+      ? [0, 90, 270, 360] // 90° V4 Desmodromic Big-Bang
+      : manufacturer === 'Aprilia'
+        ? [0, 68, 248, 316] // Narrow-angle V4 bark
+        : manufacturer === 'KTM'
+          ? [0, 78, 258, 336] // Sharp KTM RC16 pulse
+          : manufacturer === 'Honda'
+            ? [0, 90, 255, 345] // RC213V staggered V4
+            : [0, 84, 184, 286]; // 2026 Yamaha YZR-M1 V4 uneven pulse
+
+  const tiltDecay = manufacturer === 'KTM' ? 0.66 : manufacturer === 'Ducati' ? 0.62 : 0.68;
+
+  let maxMag = 0;
+  for (let k = 1; k < len; k++) {
+    let sumCos = 0;
+    let sumSin = 0;
+    for (let c = 0; c < firingDeg.length; c++) {
+      // Scale across 720-deg cycle so k=1 is fundamental firing cycle & k=2/3/4 capture Big-Bang asymmetry
+      const phase = (2 * Math.PI * k * firingDeg[c]) / 450;
+      sumCos += Math.cos(phase);
+      sumSin += Math.sin(phase);
+    }
+    const avgCos = sumCos / firingDeg.length;
+    const avgSin = sumSin / firingDeg.length;
+    const formantBoost = k >= 2 && k <= 6 ? 1.24 : k <= 10 ? 1.04 : 0.86;
+    const ampScale = (formantBoost / Math.pow(k, tiltDecay)) * (manufacturer === 'Ducati' && k === 2 ? 1.18 : 1.0);
+    real[k] = avgCos * ampScale;
+    imag[k] = avgSin * ampScale;
+    const mag = Math.hypot(real[k], imag[k]);
+    if (mag > maxMag) maxMag = mag;
+  }
+
+  if (maxMag > 1e-6) {
+    const norm = 0.85 / maxMag;
+    for (let k = 1; k < len; k++) {
+      real[k] *= norm;
+      imag[k] *= norm;
+    }
+  }
+  return { real, imag };
+}
+
 function makeExhaustDriveCurve(amount: number): Float32Array<ArrayBuffer> {
   const n = 1024;
   const buffer = new ArrayBuffer(n * 4);
   const curve = new Float32Array(buffer);
   for (let i = 0; i < n; i++) {
     const x = (i * 2) / n - 1;
-    curve[i] = Math.tanh(x * amount) * 0.85;
+    curve[i] = Math.tanh(x * amount) * 0.86;
   }
   return curve;
 }
@@ -104,21 +156,31 @@ export class MotoGPAudioEngine {
   private voiceGain: GainNode | null = null;
   private panner: StereoPannerNode | null = null;
 
-  // Focus motorcycle V4/Inline-4 bank
+  // Focus motorcycle V4 harmonic & mechanical bank
   private oscFundamental: OscillatorNode | null = null;
   private oscSub: OscillatorNode | null = null;
   private oscCrossplane: OscillatorNode | null = null;
   private oscCamScream: OscillatorNode | null = null;
+  private oscGearWhine: OscillatorNode | null = null;
   private oscPack: OscillatorNode | null = null;
+
+  private v4Waves = new Map<EngineAudioFrame['manufacturer'], PeriodicWave>();
+  private activeWaveformMfr: EngineAudioFrame['manufacturer'] | null = null;
 
   private exhaustShaper: WaveShaperNode | null = null;
   private exhaustFilter: BiquadFilterNode | null = null;
   private exhaustBodyFilter: BiquadFilterNode | null = null;
+  private exhaustHeaderFilter: BiquadFilterNode | null = null;
+  private exhaustMegaphoneFilter: BiquadFilterNode | null = null;
   private focusEngineGain: GainNode | null = null;
   private packGain: GainNode | null = null;
   private camScreamGain: GainNode | null = null;
+  private gearWhineGain: GainNode | null = null;
 
-  // Aerodynamic wind & exhaust overrun noise
+  // Airbox induction roar & aerodynamic wind
+  private intakeSource: AudioBufferSourceNode | null = null;
+  private intakeFilter: BiquadFilterNode | null = null;
+  private intakeGain: GainNode | null = null;
   private windSource: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
@@ -136,6 +198,7 @@ export class MotoGPAudioEngine {
   private prevPhase: RacePhase = 'waiting';
   private lastCountdownBeepIdx = -1;
   private shiftCutTimer = 0;
+  private decelPopCooldown = 0;
   private duckLevel = 1.0;
   private activeVoiceCount = 0;
   private currentWavSource: AudioBufferSourceNode | null = null;
@@ -167,11 +230,11 @@ export class MotoGPAudioEngine {
 
   private buildGraph(ctx: AudioContext): void {
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -14;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 4.5;
-    compressor.attack.value = 0.004;
-    compressor.release.value = 0.16;
+    compressor.threshold.value = -13;
+    compressor.knee.value = 16;
+    compressor.ratio.value = 4.2;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.14;
     compressor.connect(ctx.destination);
 
     this.masterGain = ctx.createGain();
@@ -197,35 +260,74 @@ export class MotoGPAudioEngine {
     this.voiceGain.gain.value = this.voiceVolume;
     this.voiceGain.connect(this.masterGain);
 
-    // Exhaust tone shaping pipeline
+    const mfrs: EngineAudioFrame['manufacturer'][] = ['Ducati', 'Aprilia', 'KTM', 'Honda', 'Yamaha'];
+    for (const mfr of mfrs) {
+      const { real, imag } = buildV4ExhaustWaveformCoeffs(mfr, 24);
+      this.v4Waves.set(mfr, ctx.createPeriodicWave(real, imag));
+    }
+
+    // Parallel dual exhaust formant pipeline (header chest + open titanium megaphone bark)
     this.focusEngineGain = ctx.createGain();
     this.focusEngineGain.gain.value = 0;
 
     this.exhaustShaper = ctx.createWaveShaper();
-    this.exhaustShaper.curve = makeExhaustDriveCurve(2.4);
+    this.exhaustShaper.curve = makeExhaustDriveCurve(2.85);
     this.exhaustShaper.oversample = '2x';
-
-    this.exhaustFilter = ctx.createBiquadFilter();
-    this.exhaustFilter.type = 'lowpass';
-    this.exhaustFilter.frequency.value = 950;
-    this.exhaustFilter.Q.value = 2.6;
 
     this.exhaustBodyFilter = ctx.createBiquadFilter();
     this.exhaustBodyFilter.type = 'peaking';
-    this.exhaustBodyFilter.frequency.value = 340;
-    this.exhaustBodyFilter.Q.value = 1.5;
-    this.exhaustBodyFilter.gain.value = 5.5;
+    this.exhaustBodyFilter.frequency.value = 310;
+    this.exhaustBodyFilter.Q.value = 1.35;
+    this.exhaustBodyFilter.gain.value = 4.8;
+
+    this.exhaustFilter = ctx.createBiquadFilter();
+    this.exhaustFilter.type = 'lowpass';
+    this.exhaustFilter.frequency.value = 1250;
+    this.exhaustFilter.Q.value = 1.9;
+
+    this.exhaustHeaderFilter = ctx.createBiquadFilter();
+    this.exhaustHeaderFilter.type = 'bandpass';
+    this.exhaustHeaderFilter.frequency.value = 360;
+    this.exhaustHeaderFilter.Q.value = 1.6;
+
+    this.exhaustMegaphoneFilter = ctx.createBiquadFilter();
+    this.exhaustMegaphoneFilter.type = 'bandpass';
+    this.exhaustMegaphoneFilter.frequency.value = 1080;
+    this.exhaustMegaphoneFilter.Q.value = 1.35;
+
+    const bodyBusGain = ctx.createGain();
+    bodyBusGain.gain.value = 0.54;
+    const headerBusGain = ctx.createGain();
+    headerBusGain.gain.value = 0.66;
+    const megaphoneBusGain = ctx.createGain();
+    megaphoneBusGain.gain.value = 0.78;
 
     this.focusEngineGain.connect(this.exhaustShaper);
     this.exhaustShaper.connect(this.exhaustBodyFilter);
+
     this.exhaustBodyFilter.connect(this.exhaustFilter);
-    this.exhaustFilter.connect(this.panner);
+    this.exhaustFilter.connect(bodyBusGain);
+    bodyBusGain.connect(this.panner);
+
+    this.exhaustBodyFilter.connect(this.exhaustHeaderFilter);
+    this.exhaustHeaderFilter.connect(headerBusGain);
+    headerBusGain.connect(this.panner);
+
+    this.exhaustBodyFilter.connect(this.exhaustMegaphoneFilter);
+    this.exhaustMegaphoneFilter.connect(megaphoneBusGain);
+    megaphoneBusGain.connect(this.panner);
 
     this.oscFundamental = ctx.createOscillator();
-    this.oscFundamental.type = 'sawtooth';
+    const defaultWave = this.v4Waves.get('Ducati');
+    if (defaultWave) {
+      this.oscFundamental.setPeriodicWave(defaultWave);
+      this.activeWaveformMfr = 'Ducati';
+    } else {
+      this.oscFundamental.type = 'sawtooth';
+    }
     this.oscFundamental.frequency.value = 130;
     const fGain = ctx.createGain();
-    fGain.gain.value = 0.34;
+    fGain.gain.value = 0.42;
     this.oscFundamental.connect(fGain);
     fGain.connect(this.focusEngineGain);
 
@@ -233,7 +335,7 @@ export class MotoGPAudioEngine {
     this.oscSub.type = 'triangle';
     this.oscSub.frequency.value = 65;
     const subGain = ctx.createGain();
-    subGain.gain.value = 0.42;
+    subGain.gain.value = 0.36;
     this.oscSub.connect(subGain);
     subGain.connect(this.focusEngineGain);
 
@@ -241,7 +343,7 @@ export class MotoGPAudioEngine {
     this.oscCrossplane.type = 'sawtooth';
     this.oscCrossplane.frequency.value = 195;
     const crossGain = ctx.createGain();
-    crossGain.gain.value = 0.19;
+    crossGain.gain.value = 0.21;
     this.oscCrossplane.connect(crossGain);
     crossGain.connect(this.focusEngineGain);
 
@@ -253,6 +355,15 @@ export class MotoGPAudioEngine {
     this.oscCamScream.connect(this.camScreamGain);
     this.camScreamGain.connect(this.focusEngineGain);
 
+    // Straight-cut MotoGP racing gearbox whine
+    this.oscGearWhine = ctx.createOscillator();
+    this.oscGearWhine.type = 'triangle';
+    this.oscGearWhine.frequency.value = 520;
+    this.gearWhineGain = ctx.createGain();
+    this.gearWhineGain.gain.value = 0;
+    this.oscGearWhine.connect(this.gearWhineGain);
+    this.gearWhineGain.connect(this.panner);
+
     // Nearby pack harmonic chorus
     this.oscPack = ctx.createOscillator();
     this.oscPack.type = 'sawtooth';
@@ -262,8 +373,26 @@ export class MotoGPAudioEngine {
     this.oscPack.connect(this.packGain);
     this.packGain.connect(this.exhaustFilter);
 
-    // Aerodynamic wind rush layer
     this.noiseBuffer = makeNoiseBuffer(ctx, 2.5);
+
+    // Airbox induction roar (opens cleanly under throttle)
+    this.intakeSource = ctx.createBufferSource();
+    this.intakeSource.buffer = this.noiseBuffer;
+    this.intakeSource.loop = true;
+
+    this.intakeFilter = ctx.createBiquadFilter();
+    this.intakeFilter.type = 'bandpass';
+    this.intakeFilter.frequency.value = 1150;
+    this.intakeFilter.Q.value = 1.4;
+
+    this.intakeGain = ctx.createGain();
+    this.intakeGain.gain.value = 0;
+
+    this.intakeSource.connect(this.intakeFilter);
+    this.intakeFilter.connect(this.intakeGain);
+    this.intakeGain.connect(this.panner);
+
+    // Aerodynamic wind rush layer
     this.windSource = ctx.createBufferSource();
     this.windSource.buffer = this.noiseBuffer;
     this.windSource.loop = true;
@@ -284,7 +413,9 @@ export class MotoGPAudioEngine {
     this.oscSub.start();
     this.oscCrossplane.start();
     this.oscCamScream.start();
+    this.oscGearWhine.start();
     this.oscPack.start();
+    this.intakeSource.start();
     this.windSource.start();
   }
 
@@ -408,25 +539,62 @@ export class MotoGPAudioEngine {
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(upshift ? 420 : 280, now);
-    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(upshift ? 480 : 290, now);
+    bp.Q.value = 1.6;
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.exponentialRampToValueAtTime(upshift ? 0.22 : 0.18, now + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + (upshift ? 0.075 : 0.14));
+    g.gain.exponentialRampToValueAtTime(upshift ? 0.24 : 0.20, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + (upshift ? 0.065 : 0.12));
 
     src.connect(bp);
     bp.connect(g);
     g.connect(this.panner);
     src.start(now);
-    src.stop(now + 0.16);
+    src.stop(now + 0.15);
+  }
+
+  private playOverrunPop(): void {
+    if (!this.ctx || !this.panner || !this.noiseBuffer || !this.isUnlocked() || !this.engineEnabled || this.masterMuted) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(185 + Math.random() * 145, now);
+    bp.Q.value = 2.1;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.exponentialRampToValueAtTime(0.14 + Math.random() * 0.06, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.panner);
+    src.start(now, Math.random() * 1.4, 0.07);
   }
 
   public updateFrame(frame: EngineAudioFrame, dt: number): void {
     if (this.disposed || !this.ctx || !this.isUnlocked()) return;
-    if (!this.oscFundamental || !this.oscSub || !this.oscCrossplane || !this.oscCamScream || !this.oscPack) return;
-    if (!this.focusEngineGain || !this.exhaustFilter || !this.packGain || !this.camScreamGain || !this.windGain || !this.windFilter || !this.panner) {
+    if (!this.oscFundamental || !this.oscSub || !this.oscCrossplane || !this.oscCamScream || !this.oscGearWhine || !this.oscPack) return;
+    if (
+      !this.focusEngineGain ||
+      !this.exhaustFilter ||
+      !this.exhaustHeaderFilter ||
+      !this.exhaustMegaphoneFilter ||
+      !this.packGain ||
+      !this.camScreamGain ||
+      !this.gearWhineGain ||
+      !this.intakeGain ||
+      !this.intakeFilter ||
+      !this.windGain ||
+      !this.windFilter ||
+      !this.panner
+    ) {
       return;
     }
 
@@ -450,8 +618,19 @@ export class MotoGPAudioEngine {
     if (frame.paused || !frame.hasRiders || this.masterMuted || !this.engineEnabled) {
       this.focusEngineGain.gain.setTargetAtTime(0, now, 0.06);
       this.packGain.gain.setTargetAtTime(0, now, 0.06);
+      this.gearWhineGain.gain.setTargetAtTime(0, now, 0.06);
+      this.intakeGain.gain.setTargetAtTime(0, now, 0.06);
       this.windGain.gain.setTargetAtTime(0, now, 0.06);
       return;
+    }
+
+    // Switch cached 90-degree V4 PeriodicWave dynamically when focused bike changes manufacturer
+    if (this.activeWaveformMfr !== frame.manufacturer) {
+      const wave = this.v4Waves.get(frame.manufacturer);
+      if (wave) {
+        this.oscFundamental.setPeriodicWave(wave);
+        this.activeWaveformMfr = frame.manufacturer;
+      }
     }
 
     const { gear, rpm } = computeMotoGPTelemetryRpm(
@@ -464,7 +643,7 @@ export class MotoGPAudioEngine {
 
     if (frame.phase === 'racing' && gear !== this.prevGear) {
       if (gear > this.prevGear) {
-        this.shiftCutTimer = 0.045;
+        this.shiftCutTimer = 0.028;
         this.playShiftPop(true);
       } else {
         this.playShiftPop(false);
@@ -478,6 +657,14 @@ export class MotoGPAudioEngine {
       this.shiftCutTimer = Math.max(0, this.shiftCutTimer - dt);
     }
 
+    // Overrun deceleration exhaust crackle-pops during heavy braking
+    if (this.decelPopCooldown > 0) {
+      this.decelPopCooldown = Math.max(0, this.decelPopCooldown - dt);
+    } else if (frame.phase === 'racing' && frame.pitchAngle > 0.026 && frame.speedMps > 28) {
+      this.playOverrunPop();
+      this.decelPopCooldown = 0.08 + Math.random() * 0.14;
+    }
+
     // Doppler shift for trackside / curbside / flyby cameras
     let doppler = 1.0;
     if (frame.cameraMode === 1 || frame.cameraMode === 4 || frame.cameraMode === 7 || frame.cameraMode === 8) {
@@ -485,14 +672,14 @@ export class MotoGPAudioEngine {
       doppler = 343 / (343 + clampedVel * 0.72);
     }
 
-    // Firing-rate multiplier by engine architecture (V4 crossplane vs Inline-4 Yamaha screamer)
-    const crossplaneHarmonic = frame.manufacturer === 'Yamaha' ? 2.0 : frame.manufacturer === 'KTM' ? 1.48 : 1.505;
-    const f0 = (rpm / 60) * 1.95 * doppler;
+    // Firing-rate multiplier by 2026 V4 engine architecture
+    const crossplaneHarmonic = frame.manufacturer === 'KTM' ? 1.48 : frame.manufacturer === 'Ducati' ? 1.505 : 1.525;
+    const f0 = (rpm / 60) * 1.92 * doppler;
 
-    this.oscFundamental.frequency.setTargetAtTime(f0, now, 0.025);
-    this.oscSub.frequency.setTargetAtTime(f0 * 0.5, now, 0.025);
-    this.oscCrossplane.frequency.setTargetAtTime(f0 * crossplaneHarmonic, now, 0.025);
-    this.oscCamScream.frequency.setTargetAtTime(f0 * 2.02, now, 0.025);
+    this.oscFundamental.frequency.setTargetAtTime(f0, now, 0.022);
+    this.oscSub.frequency.setTargetAtTime(f0 * 0.5, now, 0.022);
+    this.oscCrossplane.frequency.setTargetAtTime(f0 * crossplaneHarmonic, now, 0.022);
+    this.oscCamScream.frequency.setTargetAtTime(f0 * 2.02, now, 0.022);
     this.oscPack.frequency.setTargetAtTime(f0 * 1.032, now, 0.04);
 
     // Distance & camera-mode mix
@@ -504,29 +691,49 @@ export class MotoGPAudioEngine {
           : 1 / (1 + Math.max(0, frame.cameraDistanceM - 6) * 0.032);
 
     const waitingAtten = frame.phase === 'waiting' ? 0.34 : frame.phase === 'finished' ? 0.58 : 1.0;
-    const shiftDip = this.shiftCutTimer > 0 ? 0.25 : 1.0;
+    const shiftDip = this.shiftCutTimer > 0 ? 0.18 : 1.0;
     const rpmNorm = Math.max(0, Math.min(1, (rpm - 4000) / 12800));
+    const throttleLoad = frame.pitchAngle <= 0.015 ? 1.0 : Math.max(0.58, 1.0 - frame.pitchAngle * 4.2);
 
-    const targetGain = (0.16 + rpmNorm * 0.24 + frame.boostPower * 0.08) * distAtten * waitingAtten * shiftDip;
-    this.focusEngineGain.gain.setTargetAtTime(targetGain, now, 0.025);
+    const targetGain = (0.17 + rpmNorm * 0.24 + frame.boostPower * 0.08) * throttleLoad * distAtten * waitingAtten * shiftDip;
+    this.focusEngineGain.gain.setTargetAtTime(targetGain, now, 0.022);
 
-    const camScreamLevel = Math.max(0, (rpmNorm - 0.45) * 0.16) * (1 + frame.boostPower * 0.6);
+    const camScreamLevel = Math.max(0, (rpmNorm - 0.42) * 0.17) * (1 + frame.boostPower * 0.6);
     this.camScreamGain.gain.setTargetAtTime(camScreamLevel, now, 0.04);
 
-    const filterFreq = 580 + rpmNorm * 2900 + frame.boostPower * 650;
-    this.exhaustFilter.frequency.setTargetAtTime(filterFreq, now, 0.03);
+    // Sweeping dual exhaust formants
+    this.exhaustFilter.frequency.setTargetAtTime(620 + rpmNorm * 2900 + frame.boostPower * 650, now, 0.03);
+    this.exhaustHeaderFilter.frequency.setTargetAtTime(280 + rpmNorm * 230, now, 0.03);
+    this.exhaustMegaphoneFilter.frequency.setTargetAtTime(840 + rpmNorm * 880 + frame.boostPower * 220, now, 0.03);
+
+    // Straight-cut MotoGP gearbox whine
+    const speedKmh = frame.speedMps * 3.6;
+    const closeCamPresence =
+      frame.cameraMode === 2 || frame.cameraMode === 5 || frame.cameraMode === 6 ? 1.0 : 0.35;
+    const gearFreq = (410 + speedKmh * 2.85 + gear * 46) * doppler;
+    const gearLevel =
+      frame.phase === 'racing' && speedKmh > 30
+        ? (0.016 + rpmNorm * 0.024) * closeCamPresence * distAtten
+        : 0;
+    this.oscGearWhine.frequency.setTargetAtTime(gearFreq, now, 0.03);
+    this.gearWhineGain.gain.setTargetAtTime(gearLevel, now, 0.04);
+
+    // Airbox induction roar when accelerating under full load
+    const intakeOpen = frame.phase === 'racing' && frame.pitchAngle <= 0.015 && speedKmh > 65;
+    const intakeLevel = intakeOpen
+      ? (0.03 + rpmNorm * 0.075 + frame.boostPower * 0.035) * closeCamPresence * distAtten
+      : 0;
+    this.intakeFilter.frequency.setTargetAtTime(760 + rpmNorm * 1680, now, 0.04);
+    this.intakeGain.gain.setTargetAtTime(intakeLevel, now, 0.04);
 
     // Pack rumble when multiple bikes fight closely
     const packLevel = Math.min(0.22, frame.nearbyBikesCount * 0.032) * distAtten * waitingAtten;
     this.packGain.gain.setTargetAtTime(packLevel, now, 0.06);
 
-    // Wind rush scales strongly above 130 km/h in close chase/rider/gyro-tail cams
-    const speedKmh = frame.speedMps * 3.6;
-    const windPresence =
-      frame.cameraMode === 2 || frame.cameraMode === 5 || frame.cameraMode === 6 ? 1.0 : 0.35;
+    // Wind rush scales strongly above 110 km/h in close chase/rider/gyro-tail cams
     const windLevel =
       frame.phase === 'racing' && speedKmh > 110
-        ? Math.min(0.16, ((speedKmh - 110) / 240) * 0.16) * windPresence
+        ? Math.min(0.15, ((speedKmh - 110) / 240) * 0.15) * closeCamPresence
         : 0;
     this.windFilter.frequency.setTargetAtTime(460 + speedKmh * 2.8, now, 0.05);
     this.windGain.gain.setTargetAtTime(windLevel, now, 0.06);

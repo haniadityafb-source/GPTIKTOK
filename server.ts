@@ -25,8 +25,18 @@ interface TikTokStatusPayload {
 const app = express();
 app.use(express.json());
 
-// Module-scope Gemini TTS client (v1beta required for speechMetadata & speechConfig)
+// Module-scope Gemini clients (TTS uses v1beta for speechMetadata & speechConfig)
 const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
+const textAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
 const ttsAi = geminiApiKey
   ? new GoogleGenAI({
       apiKey: geminiApiKey,
@@ -261,13 +271,75 @@ app.post('/api/tiktok/test-gift', (req, res) => {
 app.get('/api/commentary/status', (_req, res) => {
   res.json({
     geminiTtsAvailable: Boolean(ttsAi),
+    geminiAiCommentatorAvailable: Boolean(textAi && ttsAi),
+    textModel: 'gemini-4-hydrogen',
     model: 'gemini-3.8-flash-lite-tts',
   });
 });
 
+async function synthesizeTtsWav(
+  text: string,
+  excitement: 'normal' | 'high' | 'peak'
+): Promise<{ audioBase64: string; cached: boolean }> {
+  if (!ttsAi) {
+    throw new Error('GEMINI_API_KEY tidak tersedia untuk Gemini HD Voice.');
+  }
+
+  const cacheKey = `${excitement}:${text}`;
+  const cachedBase64 = ttsCache.get(cacheKey);
+  if (cachedBase64) {
+    return { audioBase64: cachedBase64, cached: true };
+  }
+
+  const stylePrompt =
+    excitement === 'peak'
+      ? 'Explosive, breathless live MotoGP world feed television commentator screaming with peak excitement over roaring motorcycles in Indonesian'
+      : excitement === 'high'
+        ? 'Energetic, fast-paced live MotoGP broadcast commentator calling an intense braking overtake duel in Indonesian'
+        : 'Authoritative, passionate live MotoGP television race commentator delivering telemetry and track updates in Indonesian';
+
+  const response = await ttsAi.models.generateContent({
+    model: 'gemini-3.8-flash-lite-tts',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text,
+            speechMetadata: {
+              style: stylePrompt,
+            },
+          },
+        ],
+      },
+    ],
+    config: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName: 'Fenrir' },
+        },
+      },
+    },
+  });
+
+  const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  if (!base64Audio) {
+    throw new Error('Respons audio dari Gemini TTS kosong.');
+  }
+
+  if (ttsCache.size >= MAX_TTS_CACHE) {
+    const oldestKey = ttsCache.keys().next().value;
+    if (oldestKey) ttsCache.delete(oldestKey);
+  }
+  ttsCache.set(cacheKey, base64Audio);
+
+  return { audioBase64: base64Audio, cached: false };
+}
+
 app.post('/api/commentary/speak', async (req, res) => {
   const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-  const excitement =
+  const excitement: 'normal' | 'high' | 'peak' =
     req.body?.excitement === 'peak' || req.body?.excitement === 'high'
       ? req.body.excitement
       : 'normal';
@@ -286,66 +358,93 @@ app.post('/api/commentary/speak', async (req, res) => {
     return;
   }
 
-  const cacheKey = `${excitement}:${text}`;
-  const cachedBase64 = ttsCache.get(cacheKey);
-  if (cachedBase64) {
+  try {
+    const { audioBase64, cached } = await synthesizeTtsWav(text, excitement);
     res.json({
-      audioBase64: cachedBase64,
+      audioBase64,
       mimeType: 'audio/wav',
-      cached: true,
+      cached,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    const statusMatch = message.match(/\b(400|403|404|429|500|503)\b/);
+    const httpCode = statusMatch ? Number(statusMatch[1]) : 500;
+    res.status(httpCode).json({ error: message });
+  }
+});
+
+app.post('/api/commentary/generate', async (req, res) => {
+  if (!textAi || !ttsAi) {
+    res.status(503).json({
+      available: false,
+      error: 'GEMINI_API_KEY tidak tersedia untuk AI Komentator MotoGP.',
     });
     return;
   }
 
-  const stylePrompt =
-    excitement === 'peak'
-      ? 'Explosive, breathless live MotoGP television race commentator screaming with peak excitement over roaring motorcycles in Indonesian'
-      : excitement === 'high'
-        ? 'Energetic, fast-paced live MotoGP broadcast commentator calling an overtake battle in Indonesian'
-        : 'Authoritative, passionate live MotoGP television race commentator delivering race updates in Indonesian';
+  const eventType = typeof req.body?.eventType === 'string' ? req.body.eventType : 'telemetry';
+  const circuitName = typeof req.body?.circuitName === 'string' ? req.body.circuitName.slice(0, 80) : 'Sirkuit MotoGP';
+  const lap = Math.max(1, Number(req.body?.lap ?? 1));
+  const totalLaps = Math.max(1, Number(req.body?.totalLaps ?? 4));
+  const leaderName = typeof req.body?.leaderName === 'string' ? req.body.leaderName.slice(0, 48) : 'Pemimpin balapan';
+  const bikeNumber = Number.isFinite(Number(req.body?.bikeNumber)) ? Number(req.body.bikeNumber) : 63;
+  const teamName = typeof req.body?.teamName === 'string' ? req.body.teamName.slice(0, 64) : '';
+  const modelName = typeof req.body?.modelName === 'string' ? req.body.modelName.slice(0, 48) : '';
+  const speedKmh = Math.max(0, Math.round(Number(req.body?.speedKmh ?? 0)));
+  const leanDegrees = Math.max(0, Math.round(Number(req.body?.leanDegrees ?? 0)));
+  const gapSec = Number.isFinite(Number(req.body?.gapSec)) ? Number(req.body.gapSec) : 0;
+  const passedName = typeof req.body?.passedName === 'string' ? req.body.passedName.slice(0, 48) : '';
+  const newRank = Number.isFinite(Number(req.body?.newRank)) ? Number(req.body.newRank) : 1;
+  const giftName = typeof req.body?.giftName === 'string' ? req.body.giftName.slice(0, 40) : '';
+  const giftSender = typeof req.body?.giftSender === 'string' ? req.body.giftSender.slice(0, 48) : '';
+  const winnerPoints = Number.isFinite(Number(req.body?.winnerPoints)) ? Number(req.body.winnerPoints) : 0;
+  const excitement: 'normal' | 'high' | 'peak' =
+    req.body?.excitement === 'peak' || req.body?.excitement === 'high'
+      ? req.body.excitement
+      : 'normal';
+
+  const telemetryLines = [
+    `Event: ${eventType}`,
+    `Sirkuit: ${circuitName}`,
+    `Lap: ${lap} dari ${totalLaps}`,
+    `Pembalap fokus/leader: ${leaderName} (#${bikeNumber}, ${teamName} ${modelName})`,
+    speedKmh > 0 ? `Kecepatan: ${speedKmh} km/jam` : '',
+    leanDegrees > 0 ? `Sudut kemiringan: ${leanDegrees} derajat` : '',
+    gapSec > 0 ? `Gap dengan P2: ${gapSec.toFixed(2)} detik` : '',
+    passedName ? `Pembalap yang disalip: ${passedName}, kini posisi P${newRank}` : '',
+    giftName ? `Gift penonton: ${giftName} dari ${giftSender}` : '',
+    winnerPoints > 0 ? `Poin juara: ${winnerPoints}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   try {
-    const response = await ttsAi.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text,
-              speechMetadata: {
-                style: stylePrompt,
-              },
-            },
-          ],
-        },
-      ],
+    const genResponse = await textAi.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Buat 1 hingga 2 kalimat pendek komentar siaran langsung TV MotoGP berdasarkan data telemetri berikut:\n${telemetryLines}`,
       config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Fenrir' },
-          },
-        },
+        systemInstruction:
+          'Kamu adalah komentator TV siaran langsung MotoGP dunia berbahasa Indonesia yang sangat ekspresif, tajam, dan autentik. Gunakan istilah balap nyata seperlunya seperti late braking, apex, slipstream, holeshot, corner speed, atau out-in-out. Jawab HANYA dengan 1-2 kalimat komentar langsung (maksimal 220 karakter), tanpa tanda kutip, tanpa emoji, tanpa markdown.',
       },
     });
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!base64Audio) {
-      res.status(502).json({ error: 'Respons audio dari Gemini TTS kosong.' });
+    const generatedText = (genResponse.text ?? '')
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 240);
+
+    if (!generatedText) {
+      res.status(502).json({ error: 'Respons teks komentar dari Gemini kosong.' });
       return;
     }
 
-    if (ttsCache.size >= MAX_TTS_CACHE) {
-      const oldestKey = ttsCache.keys().next().value;
-      if (oldestKey) ttsCache.delete(oldestKey);
-    }
-    ttsCache.set(cacheKey, base64Audio);
-
+    const { audioBase64, cached } = await synthesizeTtsWav(generatedText, excitement);
     res.json({
-      audioBase64: base64Audio,
+      text: generatedText,
+      audioBase64,
       mimeType: 'audio/wav',
-      cached: false,
+      cached,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

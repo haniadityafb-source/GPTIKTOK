@@ -185,56 +185,109 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-// Procedural HDR Outdoor Sky-Dome Scene for realistic motorsport reflections on fairings, visors & tarmac
-function buildOutdoorEnvironmentTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
+// Procedural HDR Sky-Dome Scene (Daylight sky or Lusail Night stadium floodlight HDR array) for realistic reflections
+function buildOutdoorEnvironmentTexture(
+  renderer: THREE.WebGLRenderer,
+  lightingMode: 'daylight' | 'night'
+): THREE.Texture {
   const envScene = new THREE.Scene();
 
   const domeGeo = new THREE.SphereGeometry(40, 24, 16);
-  const domeMat = new THREE.MeshBasicMaterial({ color: 0x7ea2ca, side: THREE.BackSide });
+  const domeMat = new THREE.MeshBasicMaterial({
+    color: lightingMode === 'night' ? 0x070b14 : 0x7ea2ca,
+    side: THREE.BackSide,
+  });
   const dome = new THREE.Mesh(domeGeo, domeMat);
 
   const groundGeo = new THREE.CircleGeometry(38, 24);
   groundGeo.rotateX(-Math.PI / 2);
-  const groundMat = new THREE.MeshBasicMaterial({ color: 0x262b24 });
+  const groundMat = new THREE.MeshBasicMaterial({
+    color: lightingMode === 'night' ? 0x14171f : 0x262b24,
+  });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.y = -2;
 
   const horizonGeo = new THREE.CylinderGeometry(36, 36, 12, 24, 1, true);
-  const horizonMat = new THREE.MeshBasicMaterial({ color: 0xd9e3ec, side: THREE.BackSide });
+  const horizonMat = new THREE.MeshBasicMaterial({
+    color: lightingMode === 'night' ? 0x1b2130 : 0xd9e3ec,
+    side: THREE.BackSide,
+  });
   const horizon = new THREE.Mesh(horizonGeo, horizonMat);
   horizon.position.y = 3;
 
-  // Bright HDR solar key disc + soft overhead cloud light boxes
-  const sunGeo = new THREE.CircleGeometry(4.5, 16);
-  const sunMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6.5, 6.1, 5.2) });
-  const sun = new THREE.Mesh(sunGeo, sunMat);
-  sun.position.set(16, 22, 12);
-  sun.lookAt(0, 0, 0);
+  envScene.add(dome, ground, horizon);
 
-  const cloudGeo = new THREE.PlaneGeometry(24, 10);
-  const cloudMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.3, 2.45), side: THREE.DoubleSide });
-  const cloud1 = new THREE.Mesh(cloudGeo, cloudMat);
-  cloud1.position.set(-14, 20, -10);
-  cloud1.lookAt(0, 0, 0);
-  const cloud2 = new THREE.Mesh(cloudGeo, cloudMat);
-  cloud2.position.set(8, 24, -14);
-  cloud2.lookAt(0, 0, 0);
+  const disposables: Array<{ dispose: () => void }> = [
+    domeGeo,
+    domeMat,
+    groundGeo,
+    groundMat,
+    horizonGeo,
+    horizonMat,
+  ];
 
-  envScene.add(dome, ground, horizon, sun, cloud1, cloud2);
+  if (lightingMode === 'night') {
+    // 16 bright HDR stadium floodlight light-banks + 2 warm paddock glow panels (Lusail International Circuit)
+    const bankGeo = new THREE.PlaneGeometry(3.8, 1.8);
+    const bankMatMain = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(6.2, 6.5, 7.2),
+      side: THREE.DoubleSide,
+    });
+    const bankMatWarm = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(3.6, 2.8, 1.9),
+      side: THREE.DoubleSide,
+    });
+    disposables.push(bankGeo, bankMatMain, bankMatWarm);
+
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const radius = i % 2 === 0 ? 31 : 28;
+      const y = i % 2 === 0 ? 15 : 21;
+      const bank = new THREE.Mesh(bankGeo, bankMatMain);
+      bank.position.set(Math.cos(ang) * radius, y, Math.sin(ang) * radius);
+      bank.lookAt(0, 0, 0);
+      envScene.add(bank);
+    }
+
+    const paddockGeo = new THREE.PlaneGeometry(16, 4.5);
+    const paddock1 = new THREE.Mesh(paddockGeo, bankMatWarm);
+    paddock1.position.set(22, 4.5, 0);
+    paddock1.lookAt(0, 1, 0);
+    const paddock2 = new THREE.Mesh(paddockGeo, bankMatWarm);
+    paddock2.position.set(-22, 4.5, 0);
+    paddock2.lookAt(0, 1, 0);
+    envScene.add(paddock1, paddock2);
+    disposables.push(paddockGeo);
+  } else {
+    // Bright HDR solar key disc + soft overhead cloud light boxes
+    const sunGeo = new THREE.CircleGeometry(4.5, 16);
+    const sunMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6.5, 6.1, 5.2) });
+    const sun = new THREE.Mesh(sunGeo, sunMat);
+    sun.position.set(16, 22, 12);
+    sun.lookAt(0, 0, 0);
+
+    const cloudGeo = new THREE.PlaneGeometry(24, 10);
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.2, 2.3, 2.45),
+      side: THREE.DoubleSide,
+    });
+    const cloud1 = new THREE.Mesh(cloudGeo, cloudMat);
+    cloud1.position.set(-14, 20, -10);
+    cloud1.lookAt(0, 0, 0);
+    const cloud2 = new THREE.Mesh(cloudGeo, cloudMat);
+    cloud2.position.set(8, 24, -14);
+    cloud2.lookAt(0, 0, 0);
+
+    envScene.add(sun, cloud1, cloud2);
+    disposables.push(sunGeo, sunMat, cloudGeo, cloudMat);
+  }
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(envScene, 0.035).texture;
   pmrem.dispose();
-  domeGeo.dispose();
-  domeMat.dispose();
-  groundGeo.dispose();
-  groundMat.dispose();
-  horizonGeo.dispose();
-  horizonMat.dispose();
-  sunGeo.dispose();
-  sunMat.dispose();
-  cloudGeo.dispose();
-  cloudMat.dispose();
+  for (const d of disposables) {
+    d.dispose();
+  }
   return envTex;
 }
 
@@ -321,8 +374,9 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0xc7d2de, 0.00105);
 
-    const envTexture = buildOutdoorEnvironmentTexture(renderer);
-    scene.environment = envTexture;
+    const dayEnvTexture = buildOutdoorEnvironmentTexture(renderer, 'daylight');
+    const nightEnvTexture = buildOutdoorEnvironmentTexture(renderer, 'night');
+    scene.environment = dayEnvTexture;
     scene.environmentIntensity = propsRef.current.graphicsQuality === 'ultra' ? 1.25 : 1.0;
 
     // 3-Point Realistic Outdoor Daylight Rig
@@ -354,8 +408,11 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
     scene.add(rimLight);
 
     const applySceneLighting = (lightingMode: 'daylight' | 'night') => {
+      const isUltra = propsRef.current.graphicsQuality === 'ultra';
       if (lightingMode === 'night') {
         scene.fog = new THREE.FogExp2(0x111927, 0.00082);
+        scene.environment = nightEnvTexture;
+        scene.environmentIntensity = isUltra ? 1.38 : 1.12;
         hemiLight.color.setHex(0x6488b8);
         hemiLight.groundColor.setHex(0x1f1914);
         hemiLight.intensity = 0.92;
@@ -366,6 +423,8 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
         renderer.toneMappingExposure = 1.12;
       } else {
         scene.fog = new THREE.FogExp2(0xc7d2de, 0.00105);
+        scene.environment = dayEnvTexture;
+        scene.environmentIntensity = isUltra ? 1.25 : 1.0;
         hemiLight.color.setHex(0xc8dcf0);
         hemiLight.groundColor.setHex(0x3b402d);
         hemiLight.intensity = 0.90;
@@ -425,7 +484,7 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
     const bikeRigs: BikeInstanceRig[] = [];
     for (let i = 0; i < MAX_RIDERS; i++) {
       const team = MOTOGP_TEAMS[i % MOTOGP_TEAMS.length];
-      const rig = buildBikeInstance(bikeGeos, team, textures, !isSoftwareGl);
+      const rig = buildBikeInstance(bikeGeos, team, textures, !isSoftwareGl, isSoftwareGl);
       rig.root.visible = false;
       scene.add(rig.root);
       bikeRigs.push(rig);
@@ -450,7 +509,13 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
     studioFloorMesh.receiveShadow = !isSoftwareGl;
     showroomGroup.add(studioFloorMesh);
 
-    const showroomRig = buildBikeInstance(bikeGeos, MOTOGP_TEAMS[0], textures, !isSoftwareGl);
+    const showroomRig = buildBikeInstance(
+      bikeGeos,
+      MOTOGP_TEAMS[0],
+      textures,
+      !isSoftwareGl,
+      isSoftwareGl
+    );
     showroomRig.paddockStandGroup.visible = true;
     showroomRig.leanPivot.position.set(0, 0.022, 0);
     showroomRig.leanPivot.rotation.set(0.012, 0, 0);
@@ -766,27 +831,29 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
         const straightTuck = (1 - Math.min(1, absLean * 2.2)) * speedNorm * 0.12;
         const brakeLift = Math.max(0, pitchAngle) * 1.1;
 
-        rig.riderHangPivot.position.x = -Math.sin(leanAngle) * 0.11;
-        rig.riderHangPivot.position.y = -Math.abs(Math.sin(leanAngle)) * 0.015 - straightTuck * 0.22;
-        rig.riderHangPivot.rotation.z = leanAngle * 0.04;
+        rig.riderHangPivot.position.x = -Math.sin(leanAngle) * 0.165;
+        rig.riderHangPivot.position.y = -Math.abs(Math.sin(leanAngle)) * 0.024 - straightTuck * 0.24;
+        rig.riderHangPivot.rotation.z = leanAngle * 0.06;
 
         rig.torsoPivot.rotation.x = -0.48 + straightTuck - brakeLift;
-        rig.torsoPivot.rotation.z = leanAngle * 0.14;
-        rig.helmetGroup.position.y = 1.15 - straightTuck * 0.45 + brakeLift * 0.22;
-        rig.helmetGroup.rotation.y = -leanAngle * 0.34;
-        rig.helmetGroup.rotation.z = -leanAngle * 0.38;
+        rig.torsoPivot.rotation.y = -leanAngle * 0.22;
+        rig.torsoPivot.rotation.z = leanAngle * 0.16;
+        rig.helmetGroup.position.x = -Math.sin(leanAngle) * 0.06;
+        rig.helmetGroup.position.y = 1.132 - straightTuck * 0.45 + brakeLift * 0.22;
+        rig.helmetGroup.rotation.y = -leanAngle * 0.42;
+        rig.helmetGroup.rotation.z = -leanAngle * 0.44;
 
         // Dynamic elbow-out cornering posture
         const rightLean = Math.max(0, leanAngle);
         const leftLean = Math.max(0, -leanAngle);
-        rig.rightArmPivot.rotation.z = -rightLean * 0.26;
-        rig.leftArmPivot.rotation.z = leftLean * 0.26;
+        rig.rightArmPivot.rotation.z = -rightLean * 0.34;
+        rig.leftArmPivot.rotation.z = leftLean * 0.34;
 
         // Articulated inside knee-down via hip abduction (keeps feet planted high on rearset pegs above tarmac)
-        rig.rightLegPivot.rotation.z = -rightLean * 0.10 + 0.03;
-        rig.rightLegPivot.rotation.y = -rightLean * 0.34;
-        rig.leftLegPivot.rotation.z = leftLean * 0.10 - 0.03;
-        rig.leftLegPivot.rotation.y = leftLean * 0.34;
+        rig.rightLegPivot.rotation.z = -rightLean * 0.16 + 0.03;
+        rig.rightLegPivot.rotation.y = -rightLean * 0.44;
+        rig.leftLegPivot.rotation.z = leftLean * 0.16 - 0.03;
+        rig.leftLegPivot.rotation.y = leftLean * 0.44;
 
         const wheelSpin = speedMps * dt * 3.1;
         rig.frontWheel.rotation.x += wheelSpin;
@@ -968,7 +1035,14 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
       if (quality !== lastQuality) {
         lastQuality = quality;
         applyPixelRatio(quality);
-        scene.environmentIntensity = quality === 'ultra' ? 1.25 : 1.0;
+        const isNight = engineRef.current.circuit.def.lightingMode === 'night';
+        scene.environmentIntensity = isNight
+          ? quality === 'ultra'
+            ? 1.38
+            : 1.12
+          : quality === 'ultra'
+            ? 1.25
+            : 1.0;
         if (!isSoftwareGl) {
           sunLight.shadow.radius = quality === 'ultra' ? 2.4 : 1.5;
         }
@@ -1030,6 +1104,8 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
         setBikeLod(showroomRig, true);
 
         scene.background = showroomBgColor;
+        scene.environment = dayEnvTexture;
+        scene.environmentIntensity = 1.18;
         scene.fog = null;
         hemiLight.color.setHex(0xffffff);
         hemiLight.groundColor.setHex(0xcbd5e1);
@@ -1160,9 +1236,9 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
           _lookVel.set(0, 0, 0);
           smoothCamInitialized = true;
         } else {
-          smoothDampVec3(mainCam.position, _camTargetPos, _camVel, 0.14, rawDt);
-          smoothDampVec3(currentLookTarget, _camLookAt, _lookVel, 0.12, rawDt);
-          _smoothUp.lerp(_desiredUp, 1 - Math.exp(-10.0 * rawDt)).normalize();
+          smoothDampVec3(mainCam.position, _camTargetPos, _camVel, 0.08, rawDt);
+          smoothDampVec3(currentLookTarget, _camLookAt, _lookVel, 0.07, rawDt);
+          _smoothUp.lerp(_desiredUp, 1 - Math.exp(-12.0 * rawDt)).normalize();
         }
         mainCam.up.copy(_smoothUp);
         mainCam.lookAt(currentLookTarget);
@@ -1412,7 +1488,8 @@ export const MotoGPScene3D: React.FC<MotoGPScene3DProps> = ({
       builtCircuit.dispose();
       textures.dispose();
       bikeGeos.dispose();
-      envTexture.dispose();
+      dayEnvTexture.dispose();
+      nightEnvTexture.dispose();
       composer?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === mountEl) {

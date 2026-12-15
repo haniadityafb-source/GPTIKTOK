@@ -3,6 +3,20 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PreparedCircuit, sampleTrackAt } from '../game/circuits';
 import { ProceduralTextureBundle } from './textures';
 
+import {
+  computeSafeBarrierSegments,
+  findFloodlightPlacements,
+  findGrandstandPlacements,
+  findRaceControlTowerPlacement,
+  findSectorBridgePlacements,
+  isBoxFootprintClear,
+  isPointClearOfStructures,
+  minDistToFullTrack,
+  minDistToPitCorridor,
+  planPaddockPlacement,
+  safeLateralOffset,
+} from './circuitClearance';
+
 export interface BuiltCircuitScene {
   group: THREE.Group;
   startLights: THREE.Mesh[];
@@ -10,36 +24,6 @@ export interface BuiltCircuitScene {
   startLightMatGreen: THREE.MeshBasicMaterial;
   paddockSide: 1 | -1;
   dispose: () => void;
-}
-
-function safeLateralOffset(offset: number, curvature: number): number {
-  const prod = offset * curvature;
-  if (prod > 0.72 && Math.abs(curvature) > 1e-4) {
-    return 0.72 / curvature;
-  }
-  return offset;
-}
-
-function minDistToOtherTrack(
-  circuit: PreparedCircuit,
-  wx: number,
-  wz: number,
-  skipT?: number,
-  skipHalfWindow = 0.06
-): number {
-  let minD = Infinity;
-  const n = circuit.lutCount;
-  for (let i = 0; i < n; i += 2) {
-    if (skipT !== undefined) {
-      let dt = Math.abs(i / n - skipT);
-      if (dt > 0.5) dt = 1 - dt;
-      if (dt < skipHalfWindow) continue;
-    }
-    const s = circuit.samples[i];
-    const d = Math.hypot(wx - s.x, wz - s.z);
-    if (d < minD) minD = d;
-  }
-  return minD;
 }
 
 export function resolveCircuitPaddockSide(circuit: PreparedCircuit): 1 | -1 {
@@ -635,12 +619,10 @@ export function buildCircuitEnvironment(
   group.add(runoffMesh);
   disposables.push(runoffGeo, runoffMat);
 
-  // 3b. FIM Green Painted Track-Limits Outer Verge (glowing emerald turf under Lusail floodlights)
+  // 3b. FIM Green Painted Track-Limits Outer Verge (natural desaturated circuit paint, zero cartoon glow)
   const vergeMat = new THREE.MeshStandardMaterial({
-    color: isNightCircuit ? 0x16a34a : 0x1e5c3a,
-    emissive: isNightCircuit ? 0x064e3b : 0x000000,
-    emissiveIntensity: isNightCircuit ? 0.35 : 0,
-    roughness: 0.84,
+    color: isNightCircuit ? 0x1d4a36 : 0x1e5638,
+    roughness: 0.88,
     metalness: 0.02,
   });
   const vergeLeftGeo = buildTrackRibbonGeometry(circuit, -halfW - 3.0, -halfW - 1.38, 0.060, 680, 1, 1);
@@ -802,7 +784,7 @@ export function buildCircuitEnvironment(
     const pwDist = halfW + 3.85;
     const pwx = pws.x + pws.nx * paddockSide * pwDist;
     const pwz = pws.z + pws.nz * paddockSide * pwDist;
-    if (minDistToOtherTrack(circuit, pwx, pwz, pwt, 0.06) < halfW + 8.0) continue;
+    if (minDistToFullTrack(circuit, pwx, pwz) < halfW + 3.0) continue;
 
     const standGrp = new THREE.Group();
     standGrp.position.set(pwx, pws.y, pwz);
@@ -870,7 +852,8 @@ export function buildCircuitEnvironment(
     const outerS: 1 | -1 = sc.curvature >= 0 ? -1 : 1;
     const tx = sc.x + sc.nx * outerS * (halfW + 6.4);
     const tz = sc.z + sc.nz * outerS * (halfW + 6.4);
-    if (minDistToOtherTrack(circuit, tx, tz, tc, 0.06) >= halfW + 13) {
+    const tYaw = Math.atan2(sc.tx, sc.tz) - Math.PI / 2;
+    if (isBoxFootprintClear(circuit, tx, tz, tYaw, 0, 0, 11.2, 2.3, halfW + 3.8, 5.0, 5, 3)) {
       titleChosen = { t: tc, side: outerS };
       break;
     }
@@ -1112,25 +1095,23 @@ export function buildCircuitEnvironment(
     clearcoat: 1.0,
     envMapIntensity: 1.4,
   });
-  const towerSideOffset = paddockSide * (halfW + 19.5);
-  const towerWorldX = startSample.x + startSample.nx * towerSideOffset + startSample.tx * 34;
-  const towerWorldZ = startSample.z + startSample.nz * towerSideOffset + startSample.tz * 34;
-  if (minDistToOtherTrack(circuit, towerWorldX, towerWorldZ, 0.02, 0.08) >= halfW + 14) {
+  const placedTower = findRaceControlTowerPlacement(circuit);
+  if (placedTower) {
     const towerBase = new THREE.Mesh(towerBaseGeo, towerMat);
-    towerBase.position.set(towerSideOffset, 2.25, 34);
+    towerBase.position.set(placedTower.sideOffset, 2.25, placedTower.localZ);
     towerBase.castShadow = enableShadows;
     const tower = new THREE.Mesh(towerGeo, towerMat);
-    tower.position.set(towerSideOffset, 10.5, 34);
+    tower.position.set(placedTower.sideOffset, 10.5, placedTower.localZ);
     tower.castShadow = enableShadows;
     const towerCabin = new THREE.Mesh(towerGlassGeo, glassMat);
-    towerCabin.position.set(towerSideOffset, 16.5, 34);
+    towerCabin.position.set(placedTower.sideOffset, 16.5, placedTower.localZ);
     const towerCap = new THREE.Mesh(towerCapGeo, towerCapMat);
-    towerCap.position.set(towerSideOffset, 18.8, 34);
+    towerCap.position.set(placedTower.sideOffset, 18.8, placedTower.localZ);
     towerCap.castShadow = enableShadows;
     const antenna = new THREE.Mesh(antennaMastGeo, trussMat);
-    antenna.position.set(towerSideOffset, 22.8, 34);
+    antenna.position.set(placedTower.sideOffset, 22.8, placedTower.localZ);
     const pylon = new THREE.Mesh(timingPylonGeo, pylonMat);
-    pylon.position.set(towerSideOffset - paddockSide * 5.2, 6.0, 22);
+    pylon.position.set(placedTower.pylonLocalX, 6.0, placedTower.pylonLocalZ);
     pylon.castShadow = enableShadows;
     gantryGroup.add(towerBase, tower, towerCabin, towerCap, antenna, pylon);
   }
@@ -1158,32 +1139,12 @@ export function buildCircuitEnvironment(
     glassMat
   );
 
-  // 7b. High-Clearance Sector Sponsor Bridge Gantries (away from finish straight)
-  const sectorBridges = [
-    { t: 0.36, sponsorIdx: 1 },
-    { t: 0.68, sponsorIdx: 2 % textures.sponsorMaps.length },
-  ];
+  // 7b. High-Clearance Sector Sponsor Bridge Gantries (away from finish straight & tight bends)
+  const sectorBridges = findSectorBridgePlacements(circuit, textures.sponsorMaps.length);
   for (const sb of sectorBridges) {
-    const ss = sampleTrackAt(circuit, sb.t);
-    const leftClear = minDistToOtherTrack(
-      circuit,
-      ss.x - ss.nx * (halfW + 5.2),
-      ss.z - ss.nz * (halfW + 5.2),
-      sb.t,
-      0.05
-    );
-    const rightClear = minDistToOtherTrack(
-      circuit,
-      ss.x + ss.nx * (halfW + 5.2),
-      ss.z + ss.nz * (halfW + 5.2),
-      sb.t,
-      0.05
-    );
-    if (leftClear < halfW + 4.5 || rightClear < halfW + 4.5) continue;
-
     const bridge = new THREE.Group();
-    bridge.position.set(ss.x, ss.y, ss.z);
-    bridge.rotation.y = Math.atan2(ss.tx, ss.tz);
+    bridge.position.set(sb.wx, sb.wy, sb.wz);
+    bridge.rotation.y = sb.yaw;
 
     const pL = new THREE.Mesh(pillarGeo, trussMat);
     pL.position.set(-(halfW + 5.0), 4.9, 0);
@@ -1227,41 +1188,24 @@ export function buildCircuitEnvironment(
   disposables.push(barrierMat, catchFenceMat, fencePostGeo, fencePostMat);
 
   const fencePostPositions: Array<{ x: number; y: number; z: number }> = [];
-  const cornerScanSteps = 44;
-  for (let c = 0; c < cornerScanSteps; c++) {
-    const tStart = c / cornerScanSteps;
-    const tEnd = (c + 1) / cornerScanSteps;
-    const tMid = (tStart + tEnd) * 0.5;
-    const sc = sampleTrackAt(circuit, tMid);
-
-    const isStraight = tMid < 0.065 || tMid > 0.915;
-    const hasCornerWall = Math.abs(sc.curvature) > 0.0085;
-    if (!hasCornerWall && !isStraight) continue;
-
-    // On main straight, barrier belongs on spectatorSide (never inside pit lane on paddockSide!)
-    const outsideSide: 1 | -1 = isStraight ? spectatorSide : sc.curvature > 0 ? -1 : 1;
-    const wallDist = halfW + 11.2;
-
-    const midWX = sc.x + sc.nx * safeLateralOffset(outsideSide * wallDist, sc.curvature);
-    const midWZ = sc.z + sc.nz * safeLateralOffset(outsideSide * wallDist, sc.curvature);
-    if (minDistToOtherTrack(circuit, midWX, midWZ, tMid, 0.055) < halfW + 13.0) continue;
-
-    const bGeo = buildBarrierWallStrip(circuit, tStart, tEnd, outsideSide, wallDist, 0, 1.32, 16, 3);
+  const safeBarriers = computeSafeBarrierSegments(circuit);
+  for (const seg of safeBarriers) {
+    const bGeo = buildBarrierWallStrip(circuit, seg.tStart, seg.tEnd, seg.side, seg.wallDist, 0, 1.32, 12, 2);
     const bMesh = new THREE.Mesh(bGeo, barrierMat);
     bMesh.castShadow = enableShadows;
     bMesh.receiveShadow = enableShadows;
     group.add(bMesh);
     disposables.push(bGeo);
 
-    const fGeo = buildBarrierWallStrip(circuit, tStart, tEnd, outsideSide, wallDist + 0.35, 1.25, 2.25, 16, 8);
+    const fGeo = buildBarrierWallStrip(circuit, seg.tStart, seg.tEnd, seg.side, seg.wallDist + 0.35, 1.25, 2.25, 12, 5);
     const fMesh = new THREE.Mesh(fGeo, catchFenceMat);
     group.add(fMesh);
     disposables.push(fGeo);
 
-    for (let p = 0; p < 4; p++) {
-      const tp = tStart + (tEnd - tStart) * (p / 4);
+    for (let p = 0; p < 3; p++) {
+      const tp = seg.tStart + (seg.tEnd - seg.tStart) * (p / 3);
       const sp = sampleTrackAt(circuit, tp);
-      const effD = safeLateralOffset(outsideSide * (wallDist + 0.35), sp.curvature);
+      const effD = safeLateralOffset(seg.side * (seg.wallDist + 0.35), sp.curvature);
       fencePostPositions.push({ x: sp.x + sp.nx * effD, y: sp.y, z: sp.z + sp.nz * effD });
     }
   }
@@ -1342,7 +1286,7 @@ export function buildCircuitEnvironment(
         const dist = halfW + 5.4;
         const mx = sm.x + sm.nx * outsideSide * dist;
         const mz = sm.z + sm.nz * outsideSide * dist;
-        if (minDistToOtherTrack(circuit, mx, mz, tm, 0.05) < halfW + 10.0) continue;
+        if (minDistToFullTrack(circuit, mx, mz) < halfW + 4.4 || minDistToPitCorridor(circuit, mx, mz) < 6.0) continue;
 
         const marker = new THREE.Group();
         marker.position.set(mx, sm.y, mz);
@@ -1361,10 +1305,11 @@ export function buildCircuitEnvironment(
       const sbSample = sampleTrackAt(circuit, tCorner);
       const sbX = sbSample.x + sbSample.nx * outsideSide * (halfW + 11.1);
       const sbZ = sbSample.z + sbSample.nz * outsideSide * (halfW + 11.1);
-      if (minDistToOtherTrack(circuit, sbX, sbZ, tCorner, 0.06) >= halfW + 14.0) {
+      const sbYaw = Math.atan2(sbSample.tx, sbSample.tz) + Math.PI / 2;
+      if (isBoxFootprintClear(circuit, sbX, sbZ, sbYaw, 0, 0, 4.8, 0.5, halfW + 8.5, 6.0, 5, 1)) {
         const board = new THREE.Mesh(cornerBoardGeo, cornerBoardMats[sponsorCycle % cornerBoardMats.length]);
         board.position.set(sbX, sbSample.y + 1.48, sbZ);
-        board.rotation.y = Math.atan2(sbSample.tx, sbSample.tz) + Math.PI / 2;
+        board.rotation.y = sbYaw;
         group.add(board);
         sponsorCycle++;
       }
@@ -1374,7 +1319,7 @@ export function buildCircuitEnvironment(
       const exitS = sampleTrackAt(circuit, exitT);
       const exX = exitS.x + exitS.nx * outsideSide * (halfW + 5.6);
       const exZ = exitS.z + exitS.nz * outsideSide * (halfW + 5.6);
-      if (minDistToOtherTrack(circuit, exX, exZ, exitT, 0.05) >= halfW + 10.0) {
+      if (minDistToFullTrack(circuit, exX, exZ) >= halfW + 4.6 && minDistToPitCorridor(circuit, exX, exZ) >= 6.0) {
         const mBoard = new THREE.Group();
         mBoard.position.set(exX, exitS.y, exZ);
         mBoard.rotation.y = Math.atan2(exitS.tx, exitS.tz);
@@ -1388,15 +1333,9 @@ export function buildCircuitEnvironment(
     }
   }
 
-  // 10. Circuit-Specific Architectural Grandstands & Spectator Mounds (zero track collisions)
-  const candidateStands: Array<{ t: number; side: 1 | -1; dist: number; isMain?: boolean }> = [
-    { t: 0.018, side: spectatorSide, dist: halfW + 24.0, isMain: true },
-    { t: 0.16, side: spectatorSide, dist: halfW + 23.5 },
-    { t: 0.44, side: spectatorSide, dist: halfW + 23.5 },
-    { t: 0.72, side: spectatorSide, dist: halfW + 23.5 },
-    { t: 0.28, side: paddockSide, dist: halfW + 23.5 },
-    { t: 0.58, side: paddockSide, dist: halfW + 23.5 },
-  ];
+  // 10. Circuit-Specific Architectural Grandstands & Spectator Mounds (100% full-track & pit-corridor verified)
+  const paddockPlan = planPaddockPlacement(circuit);
+  const candidateStands = findGrandstandPlacements(circuit, paddockPlan);
 
   const standConcreteMat = new THREE.MeshStandardMaterial({
     color: circuitId === 'mugello' ? 0x5c5346 : 0x334155,
@@ -1440,6 +1379,7 @@ export function buildCircuitEnvironment(
   const grassBermGeo = new THREE.CylinderGeometry(6.5, 14.0, 4.2, 16);
   grassBermGeo.scale(2.8, 1, 1.0);
   const canopyPillarGeo = new THREE.CylinderGeometry(0.18, 0.22, 10.8, 6);
+  const standBalustradeGeo = new THREE.BoxGeometry(36.2, 0.72, 0.14);
   disposables.push(
     standConcreteMat,
     standRoofMat,
@@ -1452,21 +1392,14 @@ export function buildCircuitEnvironment(
     solarRoofGeo,
     sepangLeafRoofGeo,
     grassBermGeo,
-    canopyPillarGeo
+    canopyPillarGeo,
+    standBalustradeGeo
   );
 
   for (const st of candidateStands) {
-    const s = sampleTrackAt(circuit, st.t);
-    const sx = s.x + s.nx * st.side * st.dist;
-    const sz = s.z + s.nz * st.side * st.dist;
-    const clearCenter = minDistToOtherTrack(circuit, sx, sz, st.t, 0.07);
-    const clearFwd = minDistToOtherTrack(circuit, sx + s.tx * 19, sz + s.tz * 19, st.t, 0.07);
-    const clearBack = minDistToOtherTrack(circuit, sx - s.tx * 19, sz - s.tz * 19, st.t, 0.07);
-    if (Math.min(clearCenter, clearFwd, clearBack) < halfW + 19.0) continue;
-
     const stand = new THREE.Group();
-    stand.position.set(sx, s.y, sz);
-    stand.rotation.y = Math.atan2(s.tx, s.tz) + (st.side > 0 ? -Math.PI / 2 : Math.PI / 2);
+    stand.position.set(st.wx, st.wy, st.wz);
+    stand.rotation.y = st.yaw;
 
     if (circuitId === 'phillip_island' && !st.isMain) {
       // Natural grassy viewing mounds characteristic of Phillip Island corners
@@ -1532,28 +1465,19 @@ export function buildCircuitEnvironment(
       }
     }
 
-    stand.add(base, bleachers);
+    const balustrade = new THREE.Mesh(standBalustradeGeo, glassMat);
+    balustrade.position.set(0, 1.55, 5.15);
+
+    stand.add(base, bleachers, balustrade);
     group.add(stand);
   }
 
   // 11. Circuit-Specific Paddock Complex, Pit Garage Canopy, Pit Box Equipment & Landmarks
-  const paddockT = 0.996;
-  const paddockSample = sampleTrackAt(circuit, paddockT);
-  const paddockDist = halfW + 21.8;
-  const padX = paddockSample.x + paddockSample.nx * paddockSide * paddockDist;
-  const padZ = paddockSample.z + paddockSample.nz * paddockSide * paddockDist;
-  const paddockClear = Math.min(
-    minDistToOtherTrack(circuit, padX, padZ, paddockT, 0.09),
-    minDistToOtherTrack(circuit, padX + paddockSample.tx * 34, padZ + paddockSample.tz * 34, paddockT, 0.09),
-    minDistToOtherTrack(circuit, padX - paddockSample.tx * 34, padZ - paddockSample.tz * 34, paddockT, 0.09)
-  );
-
-  if (paddockClear >= halfW + 17.5) {
+  if (paddockPlan.clear) {
     const paddockGroup = new THREE.Group();
-    paddockGroup.position.set(padX, paddockSample.y, padZ);
+    paddockGroup.position.set(paddockPlan.padX, paddockPlan.padY, paddockPlan.padZ);
     // Local -Z faces the Pit Lane & Track; Local +Z faces Behind-Paddock Hospitality
-    paddockGroup.rotation.y =
-      Math.atan2(paddockSample.tx, paddockSample.tz) + (paddockSide > 0 ? -Math.PI / 2 : Math.PI / 2);
+    paddockGroup.rotation.y = paddockPlan.yaw;
 
     const pitHeight = circuitId === 'phillip_island' ? 5.8 : 7.6;
     const garageGeo = new THREE.BoxGeometry(74, pitHeight, 11.0);
@@ -1597,14 +1521,30 @@ export function buildCircuitEnvironment(
       paddockGroup.add(pier);
     }
 
-    // Track-facing (-Z) 3D Pit Box Props: overhead pit gantry booms, tire warmer racks & tool carts
+    // Track-facing (-Z) 3D Pit Box Props: overhead pit gantry booms, tire-warmer racks, stacked slick tires, hoses & tool carts
     const boomPostGeo = new THREE.CylinderGeometry(0.06, 0.08, 3.1, 6);
     const boomArmGeo = new THREE.BoxGeometry(0.12, 0.12, 2.5);
+    const pitHoseGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.45, 6);
     const tireRackGeo = new THREE.BoxGeometry(1.5, 0.95, 0.52);
+    const pitSlickGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.22, 14);
+    pitSlickGeo.rotateZ(Math.PI / 2);
     const toolCartGeo = new THREE.BoxGeometry(0.85, 0.92, 0.55);
     const rackTireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72 });
-    const toolRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, metalness: 0.35 });
-    const toolBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.42, metalness: 0.35 });
+    const warmerMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.62 });
+    const toolRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.35 });
+    const toolBlueMat = new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.42, metalness: 0.35 });
+    disposables.push(
+      pitHoseGeo,
+      pitSlickGeo,
+      warmerMat,
+      boomPostGeo,
+      boomArmGeo,
+      tireRackGeo,
+      toolCartGeo,
+      rackTireMat,
+      toolRedMat,
+      toolBlueMat
+    );
 
     for (let b = 0; b < 6; b++) {
       const bx = -30 + b * 12.0;
@@ -1612,16 +1552,23 @@ export function buildCircuitEnvironment(
       bPost.position.set(bx, 1.55, -6.1);
       const bArm = new THREE.Mesh(boomArmGeo, pitCanopyMat);
       bArm.position.set(bx, 3.05, -7.3);
+      const hose = new THREE.Mesh(pitHoseGeo, rackTireMat);
+      hose.position.set(bx, 2.32, -8.35);
 
       const rack = new THREE.Mesh(tireRackGeo, rackTireMat);
       rack.position.set(bx + 2.1, 0.48, -6.2);
       rack.castShadow = enableShadows;
 
+      const slickA = new THREE.Mesh(pitSlickGeo, warmerMat);
+      slickA.position.set(bx + 1.85, 1.15, -6.2);
+      const slickB = new THREE.Mesh(pitSlickGeo, rackTireMat);
+      slickB.position.set(bx + 2.35, 1.15, -6.2);
+
       const cart = new THREE.Mesh(toolCartGeo, b % 2 === 0 ? toolRedMat : toolBlueMat);
       cart.position.set(bx - 1.6, 0.46, -6.1);
       cart.castShadow = enableShadows;
 
-      paddockGroup.add(bPost, bArm, rack, cart);
+      paddockGroup.add(bPost, bArm, hose, rack, slickA, slickB, cart);
     }
 
     // Behind-paddock (+Z) hospitality village apron & team transporters
@@ -1631,20 +1578,25 @@ export function buildCircuitEnvironment(
     const apron = new THREE.Mesh(apronGeo, apronMat);
     apron.position.set(0, 0.03, 18.5);
     apron.receiveShadow = enableShadows;
+    if (paddockPlan.apronClear) {
+      paddockGroup.add(apron);
+    }
 
     const truckGeo = new THREE.BoxGeometry(11.5, 3.8, 3.2);
     const truckColors = [0xb91c1c, 0x1e3a8a, 0x18181b, 0xea580c];
-    for (let tIdx = 0; tIdx < 4; tIdx++) {
-      const tMat = new THREE.MeshStandardMaterial({ color: truckColors[tIdx], roughness: 0.45, metalness: 0.25 });
-      const truck = new THREE.Mesh(truckGeo, tMat);
-      truck.position.set(-22 + tIdx * 14.5, 1.9, 14.5);
-      truck.castShadow = enableShadows;
-      paddockGroup.add(truck);
-      disposables.push(tMat);
+    if (paddockPlan.trucksClear) {
+      for (let tIdx = 0; tIdx < 4; tIdx++) {
+        const tMat = new THREE.MeshStandardMaterial({ color: truckColors[tIdx], roughness: 0.45, metalness: 0.25 });
+        const truck = new THREE.Mesh(truckGeo, tMat);
+        truck.position.set(-22 + tIdx * 14.5, 1.9, 14.5);
+        truck.castShadow = enableShadows;
+        paddockGroup.add(truck);
+        disposables.push(tMat);
+      }
     }
 
-    // Circuit-specific hero architectural landmark behind paddock (+Z)
-    if (circuitId === 'mugello') {
+    // Circuit-specific hero architectural landmark behind paddock (+Z), strictly verified clear of track
+    if (circuitId === 'mugello' && paddockPlan.landmarkClear) {
       const helmDomGeo = new THREE.SphereGeometry(5.6, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.68);
       const helmDomMat = new THREE.MeshPhysicalMaterial({ color: 0xd9141d, roughness: 0.16, clearcoat: 0.9 });
       const helmDom = new THREE.Mesh(helmDomGeo, helmDomMat);
@@ -1657,24 +1609,30 @@ export function buildCircuitEnvironment(
       paddockGroup.add(helmDom, helmVis);
       disposables.push(helmDomGeo, helmDomMat, helmVisGeo);
     } else if (circuitId === 'motegi') {
-      const hallGeo = new THREE.BoxGeometry(44, 14.5, 14);
-      const hallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42, metalness: 0.35 });
-      const hall = new THREE.Mesh(hallGeo, hallMat);
-      hall.position.set(8, 7.25, 25);
-      hall.castShadow = enableShadows;
-      const hallGlassGeo = new THREE.BoxGeometry(40, 6.2, 14.3);
-      const hallGlass = new THREE.Mesh(hallGlassGeo, glassMat);
-      hallGlass.position.set(8, 8.8, 25);
-      // Iconic Twin Ring Motegi Superspeedway banked oval behind main paddock
-      const ovalGeo = new THREE.TorusGeometry(62, 6.5, 8, 48);
-      ovalGeo.rotateX(Math.PI / 2);
-      ovalGeo.scale(1.65, 1, 0.72);
-      const ovalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 });
-      const oval = new THREE.Mesh(ovalGeo, ovalMat);
-      oval.position.set(0, 1.5, 92);
-      paddockGroup.add(hall, hallGlass, oval);
-      disposables.push(hallGeo, hallMat, hallGlassGeo, ovalGeo, ovalMat);
-    } else if (circuitId === 'red_bull_ring') {
+      if (paddockPlan.landmarkClear) {
+        const hallGeo = new THREE.BoxGeometry(44, 14.5, 14);
+        const hallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42, metalness: 0.35 });
+        const hall = new THREE.Mesh(hallGeo, hallMat);
+        hall.position.set(8, 7.25, 25);
+        hall.castShadow = enableShadows;
+        const hallGlassGeo = new THREE.BoxGeometry(40, 6.2, 14.3);
+        const hallGlass = new THREE.Mesh(hallGlassGeo, glassMat);
+        hallGlass.position.set(8, 8.8, 25);
+        paddockGroup.add(hall, hallGlass);
+        disposables.push(hallGeo, hallMat, hallGlassGeo);
+      }
+      if (paddockPlan.motegiOvalClear) {
+        // Iconic Twin Ring Motegi Superspeedway banked oval behind main paddock
+        const ovalGeo = new THREE.TorusGeometry(62, 6.5, 8, 48);
+        ovalGeo.rotateX(Math.PI / 2);
+        ovalGeo.scale(1.65, 1, 0.72);
+        const ovalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 });
+        const oval = new THREE.Mesh(ovalGeo, ovalMat);
+        oval.position.set(0, 1.5, 92);
+        paddockGroup.add(oval);
+        disposables.push(ovalGeo, ovalMat);
+      }
+    } else if (circuitId === 'red_bull_ring' && paddockPlan.landmarkClear) {
       // Iconic sweeping white/titanium voestalpine Wing pavilion behind Spielberg paddock
       const wingArcGeo = new THREE.TorusGeometry(28, 3.2, 10, 28, Math.PI * 0.82);
       wingArcGeo.rotateZ(Math.PI * 0.09);
@@ -1694,23 +1652,26 @@ export function buildCircuitEnvironment(
       paddockGroup.add(wingArc, wingGlass);
       disposables.push(wingArcGeo, wingArcMat, wingGlassGeo);
     } else if (circuitId === 'lusail') {
-      // Sleek illuminated white/glass Arabian paddock complex & luminous arch
-      const domeGeo = new THREE.CylinderGeometry(10, 13, 8.5, 18);
-      const domeMat = new THREE.MeshStandardMaterial({
-        color: 0xf8fafc,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.16,
-        roughness: 0.32,
-      });
-      const dome = new THREE.Mesh(domeGeo, domeMat);
-      dome.position.set(0, 4.25, 22);
+      if (paddockPlan.landmarkClear) {
+        const domeGeo = new THREE.CylinderGeometry(10, 13, 8.5, 18);
+        const domeMat = new THREE.MeshStandardMaterial({
+          color: 0xf8fafc,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 0.16,
+          roughness: 0.32,
+        });
+        const dome = new THREE.Mesh(domeGeo, domeMat);
+        dome.position.set(0, 4.25, 22);
+        paddockGroup.add(dome);
+        disposables.push(domeGeo, domeMat);
+      }
       const trimGlowGeo = new THREE.BoxGeometry(72, 0.6, 0.8);
       const trimGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
       const trimGlow = new THREE.Mesh(trimGlowGeo, trimGlowMat);
       trimGlow.position.set(0, pitHeight + 0.7, -5.8);
-      paddockGroup.add(dome, trimGlow);
-      disposables.push(domeGeo, domeMat, trimGlowGeo, trimGlowMat);
-    } else if (circuitId === 'misano') {
+      paddockGroup.add(trimGlow);
+      disposables.push(trimGlowGeo, trimGlowMat);
+    } else if (circuitId === 'misano' && paddockPlan.landmarkClear) {
       const tribGeo = new THREE.BoxGeometry(16, 8.5, 2.4);
       const tribMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.2 });
       const trib = new THREE.Mesh(tribGeo, tribMat);
@@ -1718,7 +1679,7 @@ export function buildCircuitEnvironment(
       trib.castShadow = enableShadows;
       paddockGroup.add(trib);
       disposables.push(tribGeo, tribMat);
-    } else if (circuitId === 'goiania') {
+    } else if (circuitId === 'goiania' && paddockPlan.landmarkClear) {
       // Goiânia modern Brazilian GP race control tower with green & gold signature trim
       const towerGeo = new THREE.BoxGeometry(9.5, 16.5, 9.5);
       const towerMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, metalness: 0.18 });
@@ -1735,7 +1696,7 @@ export function buildCircuitEnvironment(
       cap.position.set(22, 16.6, 19);
       paddockGroup.add(tower, band, cap);
       disposables.push(towerGeo, towerMat, bandGeo, bandMat, capGeo, capMat);
-    } else if (circuitId === 'balaton_park') {
+    } else if (circuitId === 'balaton_park' && paddockPlan.landmarkClear) {
       // Sleek white-and-glass Lake Balaton hospitality wing behind the paddock
       const wingGeo = new THREE.BoxGeometry(48, 9.8, 12);
       const wingMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.36, metalness: 0.25 });
@@ -1749,7 +1710,7 @@ export function buildCircuitEnvironment(
       disposables.push(wingGeo, wingMat, wingGlassGeo);
     }
 
-    paddockGroup.add(garage, vipGlass, roofTrim, pitCanopy, apron);
+    paddockGroup.add(garage, vipGlass, roofTrim, pitCanopy);
     group.add(paddockGroup);
     disposables.push(
       garageGeo,
@@ -1779,10 +1740,11 @@ export function buildCircuitEnvironment(
     const bullS = sampleTrackAt(circuit, 0.27);
     const bullX = bullS.x + bullS.nx * (halfW + 34);
     const bullZ = bullS.z + bullS.nz * (halfW + 34);
-    if (minDistToOtherTrack(circuit, bullX, bullZ, 0.27, 0.08) >= halfW + 22) {
+    const bullYaw = Math.atan2(bullS.tx, bullS.tz);
+    if (isBoxFootprintClear(circuit, bullX, bullZ, bullYaw, 0, 0, 7.2, 4.2, halfW + 18.0, 10.0, 3, 3)) {
       const bullGroup = new THREE.Group();
       bullGroup.position.set(bullX, bullS.y, bullZ);
-      bullGroup.rotation.y = Math.atan2(bullS.tx, bullS.tz);
+      bullGroup.rotation.y = bullYaw;
 
       const plinthGeo = new THREE.BoxGeometry(14, 3.6, 8);
       const plinthMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 });
@@ -1824,20 +1786,11 @@ export function buildCircuitEnvironment(
   });
   disposables.push(mastPoleGeo, mastHeadGeo, mastMat, mastLightMat);
 
-  const mastLocations = isLusailTowers
-    ? Array.from({ length: 20 }, (_, i) => i / 20)
-    : [0.09, 0.24, 0.41, 0.57, 0.74, 0.87];
-
-  for (const mt of mastLocations) {
-    const ms = sampleTrackAt(circuit, mt);
-    const mSide = spectatorSide;
-    const mx = ms.x + ms.nx * mSide * (halfW + (isLusailTowers ? 27 : 26));
-    const mz = ms.z + ms.nz * mSide * (halfW + (isLusailTowers ? 27 : 26));
-    if (minDistToOtherTrack(circuit, mx, mz, mt, 0.07) < halfW + 21) continue;
-
+  const floodlights = findFloodlightPlacements(circuit, isLusailTowers, candidateStands, paddockPlan);
+  for (const fl of floodlights) {
     const mast = new THREE.Group();
-    mast.position.set(mx, ms.y, mz);
-    mast.rotation.y = Math.atan2(ms.tx, ms.tz) + (mSide > 0 ? -Math.PI / 2 : Math.PI / 2);
+    mast.position.set(fl.wx, fl.wy, fl.wz);
+    mast.rotation.y = fl.yaw;
 
     const poleH = isLusailTowers ? 27.5 : 17.5;
     const pole = new THREE.Mesh(mastPoleGeo, mastMat);
@@ -1966,7 +1919,9 @@ export function buildCircuitEnvironment(
     const tz = s.z + s.nz * side * radialOffset;
 
     if (isCoastalCircuit && tz > circuit.bounds.maxZ + 80) continue;
-    if (minDistToOtherTrack(circuit, tx, tz) < halfW + 22) continue;
+    if (minDistToFullTrack(circuit, tx, tz, 2) < halfW + 22) continue;
+    if (minDistToPitCorridor(circuit, tx, tz) < 14.0) continue;
+    if (!isPointClearOfStructures(tx, tz, candidateStands, paddockPlan, 26.0, 52.0)) continue;
     // Keep start/finish straight & paddock area open and tree-free
     if (Math.hypot(tx - startSample.x, tz - startSample.z) < 62) continue;
 
@@ -2083,7 +2038,9 @@ export function buildCircuitEnvironment(
     const gx = s.x + s.nx * side * off;
     const gz = s.z + s.nz * side * off;
 
-    if (minDistToOtherTrack(circuit, gx, gz) < halfW + 10.8) continue;
+    if (minDistToFullTrack(circuit, gx, gz, 2) < halfW + 10.8) continue;
+    if (minDistToPitCorridor(circuit, gx, gz) < 9.0) continue;
+    if (!isPointClearOfStructures(gx, gz, candidateStands, paddockPlan, 22.0, 46.0)) continue;
 
     const sc = 0.75 + r2 * 0.75;
     dummy.position.set(gx, -0.05, gz);
